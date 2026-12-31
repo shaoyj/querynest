@@ -4,7 +4,7 @@
 
 ## 核心事实
 
-- 仓库：https://github.com/shaoyongjun/querynest
+- 仓库：https://github.com/shaoyj/querynest
 - 技术栈：Go 1.23（标准库 net/http、go-sql-driver/mysql、modernc.org/sqlite、go-keyring；自研 RESP2 Redis 客户端）+ Vue 3 / TypeScript / Vite / Element Plus / Monaco Editor
 - 交付形态：`scripts/build.sh` 生成 `dist/querynest-<os>-<arch>` 单文件可执行程序，前端产物通过 `go:embed` 打包
 - 数据源引擎：`mysql`（MySQL / MariaDB）、`redis`（单实例 RESP2 + AUTH / ACL + 逻辑库）

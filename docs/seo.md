@@ -16,7 +16,7 @@
 | `llms.txt` | 面向 AI 工具 / AI 搜索的精简项目索引与文档链接 | 便于 AI 搜索与代码助手理解项目 |
 | `AGENTS.md` / `CLAUDE.md` | AI 工程入口与修改指南 | 便于用户拉源码后让 AI 继续优化 |
 
-> 当前 SEO 元信息中的仓库地址按 `https://github.com/shaoyongjun/querynest` 填写（默认分支 `main`）。如实际账号、仓库名或分支不同，全局替换 `frontend/index.html`、`docs/seo.md`、`llms.txt`、`README.md` 中的对应地址即可。
+> 当前 SEO 元信息中的仓库地址为 `https://github.com/shaoyj/querynest`（默认分支 `main`）；如后续仓库地址变化，全局替换 `frontend/index.html`、`docs/seo.md`、`llms.txt`、`README.md` 中的对应地址并重新构建前端即可。
 
 ## 2. GitHub 仓库设置（发布时手动填写一次）
 
