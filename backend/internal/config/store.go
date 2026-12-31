@@ -87,10 +87,12 @@ type Favorite struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
-// SQLFile 是保存在本地 SQLite 的 SQL 查询文件（SQL 文件库）。Content 只在读取详情时返回。
+// SQLFile 是保存在本地 SQLite 的 SQL 查询文件（SQL 文件库），Folder 为空表示未分组。
+// Content 只在读取详情时返回。
 type SQLFile struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	Folder    string    `json:"folder"`
 	Content   string    `json:"content,omitempty"`
 	Size      int       `json:"size"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -102,6 +104,10 @@ var (
 	ErrSQLFileNameTaken = errors.New("已存在同名 SQL 文件")
 	// ErrSQLFileNotFound 表示指定 SQL 文件不存在。
 	ErrSQLFileNotFound = errors.New("SQL 文件不存在")
+	// ErrSQLFolderTaken 表示目标文件夹已存在（忽略大小写）。
+	ErrSQLFolderTaken = errors.New("已存在同名文件夹")
+	// ErrSQLFolderNotFound 表示指定文件夹为空（没有任何 SQL 文件）。
+	ErrSQLFolderNotFound = errors.New("文件夹不存在")
 )
 
 // Store 是并发安全的本机配置存储（SQLite）。
@@ -170,6 +176,7 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS sql_files (
   id         TEXT PRIMARY KEY,
   name       TEXT NOT NULL,
+  folder     TEXT NOT NULL DEFAULT '',
   content    TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -177,32 +184,44 @@ CREATE TABLE IF NOT EXISTS sql_files (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sql_files_name ON sql_files (name COLLATE NOCASE);
 `
 
-// migrateColumns 为旧版本数据库补齐新增列（CREATE TABLE IF NOT EXISTS 不会修改已存在的表）。
-func migrateColumns(db *sql.DB) error {
-	rows, err := db.Query(`PRAGMA table_info(connections)`)
+// tableHasColumn 检查表是否包含指定列（表名与列名均为代码内常量）。
+func tableHasColumn(db *sql.DB, table, col string) (bool, error) {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
-		return err
+		return false, err
 	}
-	hasEngine := false
+	defer rows.Close()
 	for rows.Next() {
 		var cid, notNull, pk int
 		var name, typ string
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
-			rows.Close()
-			return err
+			return false, err
 		}
-		if name == "engine" {
-			hasEngine = true
+		if name == col {
+			return true, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	return false, rows.Err()
+}
+
+// migrateColumns 为旧版本数据库补齐新增列（CREATE TABLE IF NOT EXISTS 不会修改已存在的表）。
+func migrateColumns(db *sql.DB) error {
+	hasEngine, err := tableHasColumn(db, "connections", "engine")
+	if err != nil {
 		return err
 	}
-	rows.Close()
 	if !hasEngine {
 		if _, err := db.Exec(`ALTER TABLE connections ADD COLUMN engine TEXT NOT NULL DEFAULT 'mysql'`); err != nil {
+			return err
+		}
+	}
+	hasFolder, err := tableHasColumn(db, "sql_files", "folder")
+	if err != nil {
+		return err
+	}
+	if !hasFolder {
+		if _, err := db.Exec(`ALTER TABLE sql_files ADD COLUMN folder TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -576,7 +595,7 @@ func (s *Store) sqlFileTaken(name, excludeID string) (bool, error) {
 func (s *Store) SQLFiles() []SQLFile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id, name, length(content), created_at, updated_at FROM sql_files ORDER BY updated_at DESC, rowid DESC`)
+	rows, err := s.db.Query(`SELECT id, name, folder, length(content), created_at, updated_at FROM sql_files ORDER BY updated_at DESC, rowid DESC`)
 	if err != nil {
 		return []SQLFile{}
 	}
@@ -585,7 +604,7 @@ func (s *Store) SQLFiles() []SQLFile {
 	for rows.Next() {
 		var f SQLFile
 		var created, updated string
-		if err := rows.Scan(&f.ID, &f.Name, &f.Size, &created, &updated); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.Folder, &f.Size, &created, &updated); err != nil {
 			return []SQLFile{}
 		}
 		f.CreatedAt = parseTime(created)
@@ -604,8 +623,8 @@ func (s *Store) SQLFile(id string) (SQLFile, bool) {
 	defer s.mu.Unlock()
 	var f SQLFile
 	var created, updated string
-	err := s.db.QueryRow(`SELECT id, name, content, created_at, updated_at FROM sql_files WHERE id = ?`, id).
-		Scan(&f.ID, &f.Name, &f.Content, &created, &updated)
+	err := s.db.QueryRow(`SELECT id, name, folder, content, created_at, updated_at FROM sql_files WHERE id = ?`, id).
+		Scan(&f.ID, &f.Name, &f.Folder, &f.Content, &created, &updated)
 	if err != nil {
 		return SQLFile{}, false
 	}
@@ -626,8 +645,8 @@ func (s *Store) CreateSQLFile(f *SQLFile) error {
 	if taken {
 		return ErrSQLFileNameTaken
 	}
-	_, err = s.db.Exec(`INSERT INTO sql_files (id, name, content, created_at, updated_at) VALUES (?,?,?,?,?)`,
-		f.ID, f.Name, f.Content, fmtTime(f.CreatedAt), fmtTime(f.UpdatedAt))
+	_, err = s.db.Exec(`INSERT INTO sql_files (id, name, folder, content, created_at, updated_at) VALUES (?,?,?,?,?,?)`,
+		f.ID, f.Name, f.Folder, f.Content, fmtTime(f.CreatedAt), fmtTime(f.UpdatedAt))
 	if err != nil && strings.Contains(strings.ToUpper(err.Error()), "UNIQUE") {
 		return ErrSQLFileNameTaken
 	}
@@ -645,8 +664,8 @@ func (s *Store) UpdateSQLFile(f SQLFile) error {
 	if taken {
 		return ErrSQLFileNameTaken
 	}
-	res, err := s.db.Exec(`UPDATE sql_files SET name = ?, content = ?, updated_at = ? WHERE id = ?`,
-		f.Name, f.Content, fmtTime(f.UpdatedAt), f.ID)
+	res, err := s.db.Exec(`UPDATE sql_files SET name = ?, folder = ?, content = ?, updated_at = ? WHERE id = ?`,
+		f.Name, f.Folder, f.Content, fmtTime(f.UpdatedAt), f.ID)
 	if err != nil {
 		if strings.Contains(strings.ToUpper(err.Error()), "UNIQUE") {
 			return ErrSQLFileNameTaken
@@ -661,6 +680,49 @@ func (s *Store) UpdateSQLFile(f SQLFile) error {
 		return ErrSQLFileNotFound
 	}
 	return nil
+}
+
+// RenameSQLFolder 把文件夹及其下全部文件改名为 name（忽略大小写唯一）；目标文件夹已存在返回 ErrSQLFolderTaken。
+func (s *Store) RenameSQLFolder(oldName, name string, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var one int
+	if err := s.db.QueryRow(`SELECT 1 FROM sql_files WHERE folder = ? LIMIT 1`, oldName).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrSQLFolderNotFound
+	} else if err != nil {
+		return 0, err
+	}
+	var dup int
+	err := s.db.QueryRow(`SELECT 1 FROM sql_files WHERE folder = ? COLLATE NOCASE AND folder <> ? LIMIT 1`, name, oldName).Scan(&dup)
+	if err == nil {
+		return 0, ErrSQLFolderTaken
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	res, err := s.db.Exec(`UPDATE sql_files SET folder = ?, updated_at = ? WHERE folder = ?`, name, fmtTime(now), oldName)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// DeleteSQLFolder 删除文件夹并把其中的文件移回未分组（folder=”）；文件夹不存在返回 ErrSQLFolderNotFound。
+func (s *Store) DeleteSQLFolder(name string, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE sql_files SET folder = '', updated_at = ? WHERE folder = ?`, fmtTime(now), name)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if affected == 0 {
+		return 0, ErrSQLFolderNotFound
+	}
+	return affected, nil
 }
 
 // ---------- 设置 ----------

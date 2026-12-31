@@ -569,10 +569,11 @@ func buildCatalog() []Tool {
 		},
 		{
 			Name:        "save_sql_file",
-			Description: "把 SQL 文本保存为 SQL 文件库中的新文件（同名忽略大小写不可重复；返回文件 id 与元信息）。",
+			Description: "把 SQL 文本保存为 SQL 文件库中的新文件（同名忽略大小写不可重复；可放入文件夹，folder 留空为未分组；返回文件 id 与元信息）。",
 			Schema: Object(map[string]any{
 				"name":    Str("文件名（不能含路径分隔符或控制字符，最长 120 个字符）"),
 				"content": Str("SQL 内容（最大 1MB）"),
+				"folder":  Str("所属文件夹名称（可选，不允许路径分隔符；留空表示未分组）"),
 			}, "name", "content"),
 			Route: "POST /api/sql-files",
 			Path:  "/api/sql-files",
@@ -588,14 +589,34 @@ func buildCatalog() []Tool {
 		},
 		{
 			Name:        "update_sql_file",
-			Description: "更新 SQL 文件库中指定文件的内容和/或重命名（name、content 至少传一个）。",
+			Description: "更新 SQL 文件库中指定文件的内容、重命名或移动到文件夹（name、content、folder 至少传一个；folder 传空串表示移回未分组）。",
 			Schema: Object(map[string]any{
 				"fileId":  Str("SQL 文件 ID"),
 				"name":    Str("新文件名（可选；不可与其他文件重名）"),
 				"content": Str("新的 SQL 内容（可选；最大 1MB）"),
+				"folder":  Str("目标文件夹名称（可选；空串表示未分组；不存在时会自动创建）"),
 			}, "fileId"),
 			Route: "PUT /api/sql-files/{fileId}",
 			Path:  "/api/sql-files/{fileId}",
+		},
+		{
+			Name:        "rename_sql_folder",
+			Description: "重命名 SQL 文件库中的文件夹（同时移动其中全部查询文件；目标文件夹已存在会报错）。",
+			Schema: Object(map[string]any{
+				"folder": Str("原文件夹名称"),
+				"name":   Str("新文件夹名称"),
+			}, "folder", "name"),
+			Route: "PUT /api/sql-files/folders/{folder}",
+			Path:  "/api/sql-files/folders/{folder}",
+		},
+		{
+			Name:        "delete_sql_folder",
+			Description: "删除 SQL 文件库中的文件夹：只把其中的查询文件移回未分组，不删除查询本身。",
+			Schema: Object(map[string]any{
+				"folder": Str("文件夹名称"),
+			}, "folder"),
+			Route: "DELETE /api/sql-files/folders/{folder}",
+			Path:  "/api/sql-files/folders/{folder}",
 		},
 
 		// ---------- Redis ----------

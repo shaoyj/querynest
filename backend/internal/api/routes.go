@@ -83,6 +83,8 @@ func (s *Server) routeTable() []apiRoute {
 		{"POST", "/api/sql-files", s.handleCreateSQLFile, ""},
 		{"GET", "/api/sql-files/{fileId}", s.handleGetSQLFile, ""},
 		{"PUT", "/api/sql-files/{fileId}", s.handleUpdateSQLFile, ""},
+		{"PUT", "/api/sql-files/folders/{folder}", s.handleRenameSQLFolder, ""},
+		{"DELETE", "/api/sql-files/folders/{folder}", s.handleDeleteSQLFolder, ""},
 
 		// Redis：命令执行与键浏览（与 SQL 工作台独立的查询接口）
 		{"POST", "/api/redis/exec", s.handleRedisExec, ""},

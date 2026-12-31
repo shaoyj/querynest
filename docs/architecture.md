@@ -63,7 +63,8 @@
 │       │   ├── query.go          SQL 工作台执行、取消、历史、收藏
 │       │   ├── export.go         二维数据导出 CSV / Excel（可选写入本地文件）
 │       │   ├── mcp.go            /api/mcp 入口与 MCP 工具的进程内回环执行
-│       │   ├── files.go          本地 .sql 文件列出、保存、读取，路径解析辅助
+│       │   ├── sqlfiles.go       SQL 文件库（本地 SQLite 查询文件）列出、新建、读取、重命名
+│       │   ├── paths.go          本机路径解析辅助（~ 展开、转绝对路径）
 │       │   └── redis.go          Redis 命令执行、键空间扫描、键详情读取
 │       ├── mcp/                  MCP 协议与工具目录（纯标准库）
 │       │   ├── catalog.go        全部 MCP 工具声明（与路由表一一覆盖）
@@ -84,7 +85,7 @@
 │       │   ├── command.go        命令行解析 / 格式化（引号与转义）
 │       │   ├── client.go         连接池（按连接 + 配置缓存、按逻辑库分组）、AUTH / SELECT、Pipeline、ServerInfo
 │       │   └── guard.go          Redis 命令分级权限守卫
-│       ├── config/               本地 SQLite 持久化（连接、分组、历史、收藏、设置、旧 JSON 迁移）
+│       ├── config/               本地 SQLite 持久化（连接、分组、历史、收藏、SQL 文件库、设置、旧 JSON 迁移）
 │       ├── secret/               系统凭据库探测与 AES-256-GCM 回退
 │       └── web/                  go:embed dist 前端静态资源
 └── frontend/
@@ -130,6 +131,7 @@
 | `groups` | id, kind, name, sort_order, created_at，唯一约束 (kind, name) | `kind` 为 `connection`（数据源分组）或 `query`（SQL 收藏分组） |
 | `history` | id, connection_id, database_name, sql_text, success, elapsed_ms, executed_at | SQL 工作台执行历史，保留最近 200 条 |
 | `favorites` | id, connection_id, database_name, group_id, title, sql_text, created_at | 收藏的 SQL 查询，可归入 `query` 分组 |
+| `sql_files` | id, name, folder(默认 `''`，未分组), content, created_at, updated_at；唯一索引 (name COLLATE NOCASE) | SQL 文件库：SQL 工作台保存的查询文件（单文件 ≤1MB，名称忽略大小写唯一）；文件夹由文件上的 `folder` 字段分组（无文件的文件夹不保留），支持在标签上重命名与在文件库中移动 / 重命名 / 删除文件夹（删除仅移回未分组） |
 | `settings` | key, value | 应用设置（主题等）与内部标记（旧 JSON 是否已迁移） |
 
 - 删除分组：事务内将组内 `connections.group_id` 与 `favorites.group_id` 置空后删除分组，成员数据保留并变为未分组。
@@ -181,7 +183,7 @@ Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `S
 | 密码泄漏 | 密码只存于凭据库 / 加密文件；API 响应只返回 `hasPassword`；日志与错误信息不打印密码；SQLite 结构中没有密码列 |
 | 越权操作 | 服务端 `requireMode` 强制校验 + SQL 词法守卫 + Redis 命令分级守卫；数据库 / 表删除必须 `?confirm=<name>` 精确匹配；系统库禁止删除；常用语句高危模板执行前二次确认 |
 | SQL 注入 | 元数据与 DML 的表名 / 列名均经 `ValidateIdent` 并反引号引用；值参数化；LIKE 通配符转义；DDL 类型经 `ValidateType` 字符白名单，默认值表达式仅允许白名单函数；常用语句模板对标识符反引号转义、对字符串单引号与反斜杠转义；Redis 参数以 RESP 二进制块写入，不拼接命令文本 |
-| 本地文件访问 | 不提供任意文件读写接口；除嵌入的 `dist` 静态资源（路径经 `fs.ValidPath` 校验）外，仅提供本机单用户工具所需的受限文件能力（均受 `X-App-Token` 与同源校验保护）：SQL 工作台 `.sql` 文件接口（`/api/files*`，只列子目录与 `.sql`，保存 ≤1MB、读取 ≤2MB，文件名禁路径分隔符）；导出接口 `POST /api/export` 仅在显式传 `path` 时写入该本地路径（扩展名必须为 `.csv` / `.xlsx`）；CSV 导入 `rows/import` 的 `path` 仅读取 ≤32MB 的 UTF-8 CSV 文件；MCP 运行时信息 `runtime.json` 以 0600 保存于数据目录 |
+| 本地文件访问 | 不提供任意文件读写接口；除嵌入的 `dist` 静态资源（路径经 `fs.ValidPath` 校验）外，仅提供本机单用户工具所需的受限文件能力（均受 `X-App-Token` 与同源校验保护）：SQL 工作台的查询文件保存在本地 SQLite `sql_files` 表（`/api/sql-files*`，内容 ≤1MB，名称禁路径分隔符与控制字符），不读写用户目录；导出接口 `POST /api/export` 仅在显式传 `path` 时写入该本地路径（扩展名必须为 `.csv` / `.xlsx`）；CSV 导入 `rows/import` 的 `path` 仅读取 ≤32MB 的 UTF-8 CSV 文件；MCP 运行时信息 `runtime.json` 以 0600 保存于数据目录 |
 | AI 越权调用 | 本地 MCP 不附带任何旁路：`/api/mcp` 需要会话令牌，工具执行通过进程内回环调用完整 API（`secure` 中间件 + `requireMode` + SQL / Redis 守卫）；stdio 桥接仅从 0600 的 `runtime.json` 或环境变量读取令牌；`/api/mcp` 自身不映射回工具 |
 
 ## 9. 性能方案

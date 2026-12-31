@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -149,6 +150,106 @@ func TestSQLFileStoreAndAPI(t *testing.T) {
 	}
 }
 
+func TestSQLFileFoldersAndAPI(t *testing.T) {
+	h := newTestHandler(t)
+	create := func(name, folder, content string) config.SQLFile {
+		t.Helper()
+		body := map[string]any{"name": name, "content": content}
+		if folder != "" {
+			body["folder"] = folder
+		}
+		rec := doTestReq(t, h, "POST", "/api/sql-files", body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s status=%d body=%s", name, rec.Code, rec.Body.String())
+		}
+		var f config.SQLFile
+		if err := json.Unmarshal(rec.Body.Bytes(), &f); err != nil {
+			t.Fatalf("decode create: %v", err)
+		}
+		return f
+	}
+	f1 := create("运营日报", "运营", "SELECT 1;")
+	f2 := create("明细查询", "", "SELECT 2;")
+	f3 := create("其他查询", "其他", "SELECT 3;")
+	if f1.Folder != "运营" || f2.Folder != "" {
+		t.Fatalf("create folders: f1=%q f2=%q", f1.Folder, f2.Folder)
+	}
+
+	// 移动文件到文件夹 / 移回未分组
+	for _, tc := range []struct{ id, folder string }{{f2.ID, "运营"}, {f2.ID, ""}, {f2.ID, "运营"}} {
+		rec := doTestReq(t, h, "PUT", "/api/sql-files/"+tc.id, map[string]any{"folder": tc.folder})
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"folder":"`+tc.folder+`"`) {
+			t.Fatalf("move folder=%q status=%d body=%s", tc.folder, rec.Code, rec.Body.String())
+		}
+	}
+	rec := doTestReq(t, h, "GET", "/api/sql-files", nil)
+	var list struct {
+		Files []config.SQLFile `json:"files"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	for _, f := range list.Files {
+		if f.Folder != "运营" && f.Folder != "其他" {
+			t.Fatalf("unexpected folder in list: %+v", f)
+		}
+	}
+
+	// 重命名文件夹：其中文件一起改；不存在 404；目标已存在 409
+	rec = doTestReq(t, h, "PUT", "/api/sql-files/folders/"+url.PathEscape("运营"), map[string]any{"name": "数据分析"})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"folder":"数据分析"`) || !strings.Contains(rec.Body.String(), `"files":2`) {
+		t.Fatalf("rename folder status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doTestReq(t, h, "PUT", "/api/sql-files/folders/"+url.PathEscape("数据分析"), map[string]any{"name": "其他"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "SQL_FOLDER_EXISTS") {
+		t.Fatalf("rename folder conflict status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doTestReq(t, h, "PUT", "/api/sql-files/folders/"+url.PathEscape("不存在"), map[string]any{"name": "新名"})
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "文件夹不存在") {
+		t.Fatalf("rename missing folder status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	detailRec := doTestReq(t, h, "GET", "/api/sql-files/"+f1.ID, nil)
+	var moved config.SQLFile
+	_ = json.Unmarshal(detailRec.Body.Bytes(), &moved)
+	if moved.Folder != "数据分析" {
+		t.Fatalf("file folder after rename=%q", moved.Folder)
+	}
+
+	// 删除文件夹：文件移回未分组，不删除文件；不存在 404
+	rec = doTestReq(t, h, "DELETE", "/api/sql-files/folders/"+url.PathEscape("数据分析"), nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"moved":2`) {
+		t.Fatalf("delete folder status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doTestReq(t, h, "GET", "/api/sql-files/"+f1.ID, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &moved)
+	if rec.Code != http.StatusOK || moved.Folder != "" {
+		t.Fatalf("file folder after delete=%q", moved.Folder)
+	}
+	rec = doTestReq(t, h, "DELETE", "/api/sql-files/folders/"+url.PathEscape("数据分析"), nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("delete missing folder status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 校验：非法文件夹名、空的新文件夹名
+	bad := []struct {
+		method, target string
+		body           any
+	}{
+		{"POST", "/api/sql-files", map[string]any{"name": "x1", "content": "SELECT 1;", "folder": "a/b"}},
+		{"POST", "/api/sql-files", map[string]any{"name": "x2", "content": "SELECT 1;", "folder": "a\nb"}},
+		{"PUT", "/api/sql-files/" + f1.ID, map[string]any{"folder": "a/b"}},
+		{"PUT", "/api/sql-files/folders/" + url.PathEscape("其他"), map[string]any{"name": "  "}},
+		{"PUT", "/api/sql-files/folders/" + url.PathEscape("其他"), map[string]any{"name": "a/b"}},
+	}
+	for _, tc := range bad {
+		rec := doTestReq(t, h, tc.method, tc.target, tc.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid folder %s %s status=%d body=%s", tc.method, tc.target, rec.Code, rec.Body.String())
+		}
+	}
+	_ = f3
+}
+
 func TestMCPToolsForSQLFiles(t *testing.T) {
 	h := newTestHandler(t)
 	call := func(name string, args map[string]any) string {
@@ -191,5 +292,27 @@ func TestMCPToolsForSQLFiles(t *testing.T) {
 	}
 	if got := call("read_sql_file", map[string]any{"fileId": f.ID}); !strings.Contains(got, "SELECT 2;") {
 		t.Fatalf("read after update=%s", got)
+	}
+
+	// 文件夹相关 MCP 工具：保存到文件夹、移动、重命名文件夹、删除文件夹
+	folderFile := call("save_sql_file", map[string]any{"name": "分组查询", "content": "SELECT 3;", "folder": "临时组"})
+	var ff config.SQLFile
+	if err := json.Unmarshal([]byte(folderFile), &ff); err != nil || ff.Folder != "临时组" {
+		t.Fatalf("save_sql_file with folder=%s", folderFile)
+	}
+	if got := call("update_sql_file", map[string]any{"fileId": ff.ID, "folder": "分析组"}); !strings.Contains(got, `"folder":"分析组"`) {
+		t.Fatalf("update_sql_file move folder=%s", got)
+	}
+	if got := call("rename_sql_folder", map[string]any{"folder": "分析组", "name": "归档组"}); !strings.Contains(got, `"folder":"归档组"`) {
+		t.Fatalf("rename_sql_folder=%s", got)
+	}
+	if got := call("list_sql_files", map[string]any{}); !strings.Contains(got, `"folder":"归档组"`) {
+		t.Fatalf("list after folder rename=%s", got)
+	}
+	if got := call("delete_sql_folder", map[string]any{"folder": "归档组"}); !strings.Contains(got, `"moved":1`) {
+		t.Fatalf("delete_sql_folder=%s", got)
+	}
+	if got := call("read_sql_file", map[string]any{"fileId": ff.ID}); !strings.Contains(got, `"folder":""`) {
+		t.Fatalf("folder should be cleared after delete=%s", got)
 	}
 }

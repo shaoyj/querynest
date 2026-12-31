@@ -2,7 +2,7 @@ import { request, requestBlob } from './http'
 import type {
   AlterOp, Connection, ConnectionInput, CreateTableRequest, Database, DdlResult, ExecResult,
   Favorite, Group, HistoryItem, QueryResponse, RedisExecResponse, RedisKeyDetail, RedisKeysResponse,
-  RowsQuery, RowsResult, SqlDirListing, SqlFileContent, Table, TableStructure, TestResult, CellInput,
+  RowsQuery, RowsResult, SqlFileDetail, SqlFileMeta, Table, TableStructure, TestResult, CellInput,
 } from '@/types'
 
 const seg = (s: string) => encodeURIComponent(s)
@@ -85,11 +85,17 @@ export const api = {
       payload,
     ),
 
-  // 本地 SQL 文件（保存到指定目录 / 打开 / 执行已保存文件）
-  listSqlFiles: (dir?: string) => request<SqlDirListing>('GET', `/api/files${dir ? `?dir=${seg(dir)}` : ''}`),
-  saveSqlFile: (payload: { dir: string; name: string; content: string; overwrite?: boolean }) =>
-    request<{ path: string; name: string; savedAt: string }>('POST', '/api/files/save', payload),
-  readSqlFile: (path: string) => request<SqlFileContent>('GET', `/api/files/read?path=${seg(path)}`),
+  // SQL 文件库（保存在本地 SQLite 的查询文件，支持文件夹分组）
+  listSqlFiles: () => request<{ files: SqlFileMeta[] }>('GET', '/api/sql-files'),
+  createSqlFile: (payload: { name: string; content: string; folder?: string }) =>
+    request<SqlFileMeta>('POST', '/api/sql-files', payload),
+  readSqlFile: (fileId: string) => request<SqlFileDetail>('GET', `/api/sql-files/${seg(fileId)}`),
+  updateSqlFile: (fileId: string, payload: { name?: string; content?: string; folder?: string }) =>
+    request<SqlFileMeta>('PUT', `/api/sql-files/${seg(fileId)}`, payload),
+  renameSqlFolder: (folder: string, name: string) =>
+    request<{ folder: string; files: number }>('PUT', `/api/sql-files/folders/${seg(folder)}`, { name }),
+  deleteSqlFolder: (folder: string) =>
+    request<{ folder: string; moved: number }>('DELETE', `/api/sql-files/folders/${seg(folder)}`),
 
   // Redis：命令执行与键浏览（与 SQL 工作台相互独立）
   redisExec: (payload: { queryId?: string; connectionId: string; db?: string; args?: string[]; command?: string; timeoutMs?: number }) =>

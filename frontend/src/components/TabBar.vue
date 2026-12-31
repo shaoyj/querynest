@@ -6,12 +6,25 @@
         :key="t.key"
         class="tab"
         :class="{ active: t.key === store.state.activeTabKey }"
-        :title="tabTitle(t)"
+        :title="tabTitle(t) + (t.type === 'sql' ? '（双击标签名重命名）' : '')"
         @click="store.state.activeTabKey = t.key"
+        @dblclick="startRename(t)"
         @mousedown.middle.prevent="store.closeTab(t.key)"
       >
         <el-icon class="tab-icon"><component :is="iconFor(t.type)" /></el-icon>
-        <span class="tab-name ellipsis">{{ t.title }}</span>
+        <input
+          v-if="renamingKey === t.key"
+          v-model="renameDraft"
+          class="tab-rename"
+          maxlength="120"
+          @click.stop
+          @dblclick.stop
+          @mousedown.stop
+          @keydown.enter.prevent="commitRename(t)"
+          @keydown.esc.prevent="cancelRename"
+          @blur="commitRename(t)"
+        />
+        <span v-else class="tab-name ellipsis">{{ t.title }}</span>
         <button class="tab-close" title="关闭标签页" @click.stop="store.closeTab(t.key)">
           <el-icon><Close /></el-icon>
         </button>
@@ -24,12 +37,56 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { Close, Plus, Document, Grid, Setting, Coin, Key, Monitor } from '@element-plus/icons-vue'
+import { api } from '@/api'
+import { errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import type { Tab, TabType } from '@/types'
 
 const tabsEl = ref<HTMLElement>()
+
+const renamingKey = ref('')
+const renameDraft = ref('')
+let renameSeq = 0
+
+// 双击 SQL 标签名就地重命名；绑定文件库的标签同步重命名库中文件，未保存的只改标签标题（保存时作为文件名）
+function startRename(t: Tab) {
+  if (t.type !== 'sql') return
+  renamingKey.value = t.key
+  renameDraft.value = t.title
+  const seq = ++renameSeq
+  nextTick(() => {
+    if (seq !== renameSeq) return
+    const el = tabsEl.value?.querySelector<HTMLInputElement>('.tab-rename')
+    el?.focus()
+    el?.select()
+  })
+}
+
+function cancelRename() {
+  renameSeq++
+  renamingKey.value = ''
+  renameDraft.value = ''
+}
+
+async function commitRename(t: Tab) {
+  if (renamingKey.value !== t.key) return
+  const name = renameDraft.value.trim()
+  renamingKey.value = ''
+  renameDraft.value = ''
+  if (!name || name === t.title) return
+  try {
+    if (t.fileId) {
+      const meta = await api.updateSqlFile(t.fileId, { name })
+      store.applySqlFileRename(meta.id, meta.name)
+    } else {
+      t.title = name
+    }
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
 
 function iconFor(type: TabType) {
   switch (type) {
@@ -135,6 +192,19 @@ function newTab() {
 .tab-name {
   flex: 1;
   min-width: 0;
+}
+.tab-rename {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  outline: none;
 }
 .tab-close {
   display: inline-flex;

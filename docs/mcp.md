@@ -126,13 +126,16 @@ AI 客户端 ──stdio JSON-RPC──▶ querynest mcp（桥接子进程）
 | `update_favorite` | `PUT /api/favorites/{id}` | 重命名 / 移动收藏分组 |
 | `delete_favorite` | `DELETE /api/favorites/{id}` | 删除收藏 |
 
-### 本地 SQL 文件
+### SQL 文件库（本地 SQLite）
 
 | 工具 | 对应接口 | 说明 |
 | --- | --- | --- |
-| `list_sql_files` | `GET /api/files` | 列出目录下子目录与 `.sql` 文件 |
-| `save_sql_file` | `POST /api/files/save` | 保存 `.sql` 文件（同名需 `overwrite: true`） |
-| `read_sql_file` | `GET /api/files/read` | 读取 `.sql` 文件 |
+| `list_sql_files` | `GET /api/sql-files` | 列出 SQL 文件库中的全部文件元信息（含 `folder` 所属文件夹，按更新时间倒序） |
+| `save_sql_file` | `POST /api/sql-files` | 新建 SQL 文件（可选 `folder` 放入文件夹；同名忽略大小写会返回冲突） |
+| `read_sql_file` | `GET /api/sql-files/{fileId}` | 读取文件完整内容 |
+| `update_sql_file` | `PUT /api/sql-files/{fileId}` | 更新内容、重命名或移动到文件夹（`name` / `folder` / `content` 至少传一个；`folder` 传空串移回未分组） |
+| `rename_sql_folder` | `PUT /api/sql-files/folders/{folder}` | 重命名文件夹（`folder` 原名称 + `name` 新名称，其中文件一起移动） |
+| `delete_sql_folder` | `DELETE /api/sql-files/folders/{folder}` | 删除文件夹并把其中查询移回未分组（不删除查询本身） |
 
 ### Redis
 
@@ -151,7 +154,7 @@ AI 客户端 ──stdio JSON-RPC──▶ querynest mcp（桥接子进程）
 - `/api/mcp` 与界面共用同一套安全中间件：Host 白名单、`X-App-Token`、同源校验与 `Content-Type` 校验；stdio 桥接从 `runtime.json`（`0600`）读取令牌，不经过网络暴露。
 - 所有工具都经由本地 API 的完整处理链执行：MySQL 走 `guard.Check` 与 `requireMode`，Redis 走 `redisx.Check`，DDL / 数据修改读取连接自身的 `accessMode`；危险操作仍需 `confirm` 语义（工具已自动附带目标名）。
 - 工具返回的错误不会包含密码；`list_connections` 只返回 `hasPassword`。
-- 本地文件能力边界：`export_rows` / `export_table_rows` / `import_csv` 的 `path` 是运行 QueryNest 的**本机**路径（支持 `~`），与 SQL 文件接口同属本机单用户工具的信任模型。
+- 本地文件能力边界：`export_rows` / `export_table_rows` / `import_csv` 的 `path` 是运行 QueryNest 的**本机**路径（支持 `~`），属于本机单用户工具的信任模型；SQL 文件库保存在本地 SQLite（`sql_files` 表），不读写用户目录文件。
 - 限制：`import_csv` 单次最多 5 万行、通过 `path` 读取的 CSV 限 32MB 且须为 UTF-8（界面导入会自动识别 GBK/GB18030）；`export_rows` 单次最多 10 万行、请求体 32MB；`export_table_rows` 最多 50 万行；`query_rows` 单页最多 500 行。
 - 已知限制：`runtime.json` 只记录最近启动的实例，同时运行多个不同端口的 QueryNest 时，stdio 桥接默认连接最近写入的那个实例；需要指定实例时用 `QUERYNEST_URL` / `QUERYNEST_TOKEN`。
 

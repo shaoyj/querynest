@@ -424,6 +424,13 @@ export function openRedisKeyTab(connId: string, db: string, key: string) {
   return pushTab({ type: 'rediskey', title, connId, db, table: key, key: `rediskey:${connId}:${db}:${key}` })
 }
 
+// applySqlFileRename 把 SQL 文件库中的重命名同步到所有绑定该文件的查询标签。
+export function applySqlFileRename(fileId: string, name: string) {
+  for (const t of state.tabs) {
+    if (t.fileId === fileId) t.title = name
+  }
+}
+
 // bumpRedis 通知键浏览器重新扫描当前逻辑库（命令或键详情发生写入后调用）。
 export function bumpRedis() {
   state.redisRev += 1

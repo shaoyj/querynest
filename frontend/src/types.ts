@@ -327,31 +327,22 @@ export interface Tab {
   connId: string
   db: string
   table?: string
-  /** 查询标签绑定的本地 .sql 文件绝对路径（保存 / 打开后记录） */
-  filePath?: string
+  /** 查询标签绑定的 SQL 文件库记录 ID（保存到本地 SQLite 后记录） */
+  fileId?: string
 }
 
-export interface SqlFileEntry {
+export interface SqlFileMeta {
+  id: string
   name: string
-  path: string
-  size?: number
-  modifiedAt?: string
-}
-
-export interface SqlDirListing {
-  dir: string
-  parent: string
-  home: string
-  dirs: SqlFileEntry[]
-  files: SqlFileEntry[]
-}
-
-export interface SqlFileContent {
-  path: string
-  name: string
-  content: string
+  /** 所属文件夹；空字符串表示未分组 */
+  folder: string
   size: number
-  modifiedAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SqlFileDetail extends SqlFileMeta {
+  content: string
 }
 
 export type FieldKind = 'int' | 'string' | 'text' | 'date' | 'json' | 'binary' | 'other'

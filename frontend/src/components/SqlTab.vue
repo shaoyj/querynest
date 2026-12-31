@@ -14,8 +14,16 @@
       <button class="btn sm" :disabled="!sql.trim()" title="格式化 SQL" @click="formatSql">
         <el-icon><MagicStick /></el-icon>格式化
       </button>
-      <button class="btn sm" title="保存 SQL 到本地文件（Ctrl/⌘ + S），也可打开或直接执行已保存的 .sql 文件" @click="openFileDialog">
-        <el-icon><DocumentChecked /></el-icon>保存
+      <button
+        class="btn sm"
+        :disabled="!sql.trim() || fileDialog.saving"
+        :title="tab.fileId ? '保存当前查询到 SQL 文件库（Ctrl/⌘ + S）' : '按当前标签名保存到 SQL 文件库（Ctrl/⌘ + S）'"
+        @click="saveSqlFile"
+      >
+        <el-icon><DocumentChecked /></el-icon>{{ fileDialog.saving ? '保存中…' : '保存' }}
+      </button>
+      <button class="btn sm" title="SQL 文件库：打开、执行或重命名已保存的查询" @click="openFileDialog">
+        <el-icon><FolderOpened /></el-icon>文件库
       </button>
       <button class="btn sm" :disabled="!sql.trim()" title="收藏当前 SQL" @click="openFavDialog()">
         <el-icon><Star /></el-icon>收藏
@@ -45,7 +53,7 @@
     </div>
 
     <div class="editor-wrap" :style="{ height: editorHeight + 'px' }">
-      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" @save="onSaveShortcut" />
+      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" @save="saveSqlFile" />
     </div>
     <div class="splitter" title="拖动调整编辑区高度" @mousedown.prevent="startResize"></div>
 
@@ -256,74 +264,79 @@
       </template>
     </el-dialog>
 
-    <!-- 保存 / 打开本地 SQL 文件 -->
-    <el-dialog v-model="fileDialog.visible" title="保存 / 打开 SQL 文件" width="700px" append-to-body :close-on-click-modal="false">
+    <!-- SQL 文件库（保存在本地 SQLite，支持文件夹分组） -->
+    <el-dialog v-model="fileDialog.visible" title="SQL 文件库" width="840px" append-to-body :close-on-click-modal="false">
       <div class="file-dialog">
-        <div class="file-loc">
-          <button class="btn sm" :disabled="!fileDialog.listing?.parent" title="进入上一级目录" @click="navigateDir(fileDialog.listing?.parent || '')">
-            <el-icon><ArrowUp /></el-icon>上级
-          </button>
-          <el-input
-            v-model="fileDialog.dirInput"
-            size="small"
-            placeholder="目录路径，回车跳转"
-            @keyup.enter="navigateDir(fileDialog.dirInput)"
-          >
-            <template #prefix><el-icon><FolderOpened /></el-icon></template>
-          </el-input>
-          <button class="btn sm" :disabled="!fileDialog.home" title="回到用户主目录" @click="navigateDir(fileDialog.home)">主目录</button>
-        </div>
         <div class="file-list">
-          <div v-if="fileDialog.loading" class="file-hint">正在读取目录…</div>
+          <div v-if="fileDialog.loading" class="file-hint">正在读取 SQL 文件库…</div>
           <div v-else-if="fileDialog.error" class="file-hint err">
             <el-icon><Warning /></el-icon>
             <span>{{ fileDialog.error }}</span>
           </div>
           <template v-else>
-            <div
-              v-for="d in fileDialog.listing?.dirs || []"
-              :key="d.path"
-              class="file-row dir-row"
-              :title="d.path"
-              @click="navigateDir(d.path)"
-            >
-              <el-icon class="file-ic dir"><Folder /></el-icon>
-              <span class="file-name ellipsis">{{ d.name }}</span>
-              <span class="file-enter">进入</span>
-            </div>
-            <div v-for="f in fileDialog.listing?.files || []" :key="f.path" class="file-row">
-              <el-icon class="file-ic"><Document /></el-icon>
-              <span class="file-name ellipsis" :title="f.path">{{ f.name }}</span>
-              <span class="file-meta">{{ formatTime(f.modifiedAt || '') }}</span>
-              <span class="file-meta size">{{ formatBytes(f.size || 0) }}</span>
-              <div class="file-ops">
-                <button class="btn sm" :disabled="fileDialog.busy" title="加载到当前查询，不执行" @click="openSavedFile(f, false)">打开</button>
-                <button class="btn sm" :disabled="fileDialog.busy || executing" title="加载到当前查询并立即执行" @click="openSavedFile(f, true)">执行</button>
+            <div v-for="g in sqlFileGroups" :key="g.key" class="folder-group">
+              <div class="folder-head" @click="toggleFolder(g.key)">
+                <el-icon class="folder-caret" :class="{ open: !collapsedFolders[g.key] }"><CaretRight /></el-icon>
+                <el-icon class="folder-ic"><FolderOpened v-if="!collapsedFolders[g.key]" /><Folder v-else /></el-icon>
+                <span class="folder-name ellipsis" :title="g.name || '未分组'">{{ g.name || '未分组' }}</span>
+                <span class="folder-count">{{ g.files.length }}</span>
+                <span class="spacer"></span>
+                <template v-if="g.name">
+                  <button class="icon-btn sm" title="重命名文件夹" @click.stop="renameFolder(g.name)">
+                    <el-icon><Edit /></el-icon>
+                  </button>
+                  <button class="icon-btn sm" title="删除文件夹（其中的查询移回未分组）" @click.stop="removeFolder(g.name)">
+                    <el-icon><Delete /></el-icon>
+                  </button>
+                </template>
               </div>
+              <template v-if="!collapsedFolders[g.key]">
+                <div
+                  v-for="f in g.files"
+                  :key="f.id"
+                  class="file-row"
+                  :class="{ current: tab.fileId === f.id, 'in-folder': !!g.name }"
+                >
+                  <el-icon class="file-ic"><Document /></el-icon>
+                  <span class="file-name ellipsis" :title="f.name">{{ f.name }}</span>
+                  <el-select
+                    :model-value="f.folder"
+                    class="file-folder-select"
+                    size="small"
+                    filterable
+                    allow-create
+                    default-first-option
+                    placeholder="未分组"
+                    :disabled="fileDialog.busy"
+                    title="移动到文件夹（可直接输入新文件夹名）"
+                    @change="(v: string) => moveFileToFolder(f, v)"
+                  >
+                    <el-option label="未分组" value="" />
+                    <el-option v-for="name in folderNames" :key="name" :label="name" :value="name" />
+                  </el-select>
+                  <span class="file-meta">{{ formatTime(f.updatedAt) }}</span>
+                  <span class="file-meta size">{{ formatBytes(f.size) }}</span>
+                  <div class="file-ops">
+                    <button class="btn sm" :disabled="fileDialog.busy" title="加载到当前查询，不执行" @click="openSavedFile(f, false)">打开</button>
+                    <button class="btn sm" :disabled="fileDialog.busy || executing" title="加载到当前查询并立即执行" @click="openSavedFile(f, true)">执行</button>
+                    <button class="icon-btn sm" :disabled="fileDialog.busy" title="重命名" @click="renameSavedFile(f)">
+                      <el-icon><Edit /></el-icon>
+                    </button>
+                  </div>
+                </div>
+              </template>
             </div>
-            <div v-if="!(fileDialog.listing?.dirs.length || fileDialog.listing?.files.length)" class="file-hint">
-              该目录下没有子目录或 .sql 文件
+            <div v-if="!fileDialog.files.length" class="file-hint">
+              还没有保存的 SQL 文件，在查询页点击「保存」或按 Ctrl/⌘ + S 即可存入文件库
             </div>
           </template>
         </div>
-        <div class="file-save-row">
-          <span class="file-label">文件名</span>
-          <el-input
-            v-model="fileDialog.name"
-            size="small"
-            placeholder="例如：日报查询.sql（自动补 .sql）"
-            @keyup.enter="saveSqlFile"
-          />
-          <span class="file-label">目录</span>
-          <span class="file-dir ellipsis" :title="fileDialog.listing?.dir || fileDialog.dirInput">{{ fileDialog.listing?.dir || fileDialog.dirInput }}</span>
+        <div class="file-tip">
+          SQL 文件保存在本机 SQLite 数据库（querynest.db）中，无需选择文件夹；点击「保存」直接写入当前绑定的文件，双击标签名或文件行右侧按钮可重命名；文件行中的下拉可将查询放入文件夹（直接输入新名称即可新建文件夹），删除文件夹只会把其中的查询移回「未分组」。
         </div>
-        <div class="file-tip">保存为当前目录下的 .sql 文件；点击文件行的「执行」可直接加载并执行已保存的文件。</div>
       </div>
       <template #footer>
         <button class="btn" @click="fileDialog.visible = false">关闭</button>
-        <button class="btn primary" :disabled="!sql.trim() || fileDialog.saving || fileDialog.loading" @click="saveSqlFile">
-          {{ fileDialog.saving ? '保存中…' : '保存' }}
-        </button>
       </template>
     </el-dialog>
   </div>
@@ -332,7 +345,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  ArrowUp, CaretRight, ChatLineSquare, CircleCheck, CircleClose, Clock, CollectionTag, Delete, Document,
+  CaretRight, ChatLineSquare, CircleCheck, CircleClose, Clock, CollectionTag, Delete, Document,
   DocumentChecked, DocumentCopy, Download, Edit, EditPen, Folder, FolderAdd, FolderOpened, Grid, Key, MagicStick,
   MoreFilled, Notebook, Plus, Star, VideoPlay, Warning,
 } from '@element-plus/icons-vue'
@@ -343,8 +356,7 @@ import * as store from '@/stores/app'
 import MonacoEditor from './MonacoEditor.vue'
 import DataGrid, { type GridColumn } from './DataGrid.vue'
 import { copyText, downloadBlob, formatBytes, formatDuration, formatTime, toDisplayTSV, truncate } from '@/utils/format'
-import { getPref, setPref } from '@/utils/prefs'
-import type { ExecResult, Favorite, HistoryItem, SqlDirListing, SqlFileEntry, Tab } from '@/types'
+import type { ExecResult, Favorite, HistoryItem, SqlFileMeta, Tab } from '@/types'
 
 const props = defineProps<{ tab: Tab }>()
 const connId = computed(() => props.tab.connId)
@@ -558,68 +570,77 @@ async function exportResult(format: 'csv' | 'xlsx') {
   }
 }
 
-// ---------- 本地 SQL 文件：保存 / 打开 / 直接执行 ----------
+// ---------- SQL 文件库（本地 SQLite）：保存 / 打开 / 执行 / 重命名 ----------
 const fileDialog = ref({
   visible: false,
   loading: false,
   saving: false,
   busy: false,
   error: '',
-  dirInput: '',
-  name: '',
-  home: '',
-  listing: null as SqlDirListing | null,
+  files: [] as SqlFileMeta[],
 })
-let dirSeq = 0
+let fileSeq = 0
+const collapsedFolders = ref<Record<string, boolean>>({})
 
-const pathBase = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1)
-const pathDir = (p: string) => {
-  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
-  if (i < 0) return ''
-  return i === 0 ? p.slice(0, 1) : p.slice(0, i)
+type SqlFileGroup = { key: string; name: string; files: SqlFileMeta[] }
+
+// 按文件夹分组：文件夹按名称排序在前，「未分组」（folder=''）排最后，组内保持后端返回的更新时间倒序
+const sqlFileGroups = computed<SqlFileGroup[]>(() => {
+  const map = new Map<string, SqlFileMeta[]>()
+  for (const f of fileDialog.value.files) {
+    const list = map.get(f.folder) || []
+    list.push(f)
+    map.set(f.folder, list)
+  }
+  const named = [...map.keys()]
+    .filter((name) => name)
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    .map((name) => ({ key: name, name, files: map.get(name) || [] }))
+  const root = map.get('')
+  if (root?.length) named.push({ key: '__root__', name: '', files: root })
+  return named
+})
+
+const folderNames = computed(() =>
+  [...new Set(fileDialog.value.files.map((f) => f.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')),
+)
+
+function toggleFolder(key: string) {
+  collapsedFolders.value[key] = !collapsedFolders.value[key]
 }
 
+// 默认保存名取当前标签标题（重命名标签即可改变保存名），去掉文件名非法字符
 function defaultSqlFileName(): string {
   const title = (props.tab.title || '').trim().replace(/[\\/:*?"<>|]/g, '_')
-  return `${title || '查询'}.sql`
+  return title || '查询'
 }
 
-async function loadDir(target: string) {
-  const seq = ++dirSeq
-  fileDialog.value.loading = true
+function bindSqlFile(meta: SqlFileMeta) {
+  props.tab.fileId = meta.id
+  props.tab.title = meta.name
+}
+
+async function loadSqlFiles(showLoading = true) {
+  const seq = ++fileSeq
+  if (showLoading) fileDialog.value.loading = true
   fileDialog.value.error = ''
   try {
-    const res = await api.listSqlFiles(target)
-    if (seq !== dirSeq) return
-    fileDialog.value.listing = res
-    fileDialog.value.dirInput = res.dir
-    fileDialog.value.home = res.home || ''
-    if (getPref('querynest.sqlDir') !== res.dir) setPref('querynest.sqlDir', res.dir)
+    const res = await api.listSqlFiles()
+    if (seq !== fileSeq) return
+    fileDialog.value.files = res.files
   } catch (e) {
-    if (seq !== dirSeq) return
-    fileDialog.value.listing = null
+    if (seq !== fileSeq) return
+    fileDialog.value.files = []
     fileDialog.value.error = errorMessage(e)
   } finally {
-    if (seq === dirSeq) fileDialog.value.loading = false
+    if (seq === fileSeq) fileDialog.value.loading = false
   }
 }
 
-async function navigateDir(target: string) {
-  await loadDir((target || '').trim())
-}
-
 async function openFileDialog() {
-  const filePath = props.tab.filePath || ''
-  fileDialog.value.name = filePath ? pathBase(filePath) : defaultSqlFileName()
   fileDialog.value.error = ''
-  fileDialog.value.listing = null
-  fileDialog.value.home = ''
-  const remembered = filePath ? pathDir(filePath) : getPref('querynest.sqlDir') || ''
-  fileDialog.value.dirInput = remembered
   fileDialog.value.visible = true
-  await loadDir(remembered)
-  // 记住的目录已不存在时回到主目录
-  if (fileDialog.value.error && remembered) await loadDir('')
+  await loadSqlFiles()
 }
 
 async function confirmReplaceEditor(): Promise<boolean> {
@@ -636,62 +657,118 @@ async function confirmReplaceEditor(): Promise<boolean> {
   }
 }
 
-// persistSqlFile 调用保存接口；未允许直接覆盖且文件已存在时先确认，取消返回 null。
-async function persistSqlFile(
-  dir: string,
-  name: string,
-  content: string,
-  overwrite: boolean,
-): Promise<{ path: string; name: string } | null> {
-  try {
-    return await api.saveSqlFile({ dir, name, content, overwrite })
-  } catch (e) {
-    if (overwrite || !(e instanceof ApiError) || e.code !== 'FILE_EXISTS') throw e
-    try {
-      await ElMessageBox.confirm(`「${name}」已存在，是否覆盖？`, '覆盖文件', {
-        confirmButtonText: '覆盖',
-        cancelButtonText: '取消',
-        type: 'warning',
-      })
-    } catch {
-      return null
+// 文件名不能含路径分隔符与控制字符，最长 120 字符（与后端校验一致）
+function sqlNameProblem(raw: string, label: string): string {
+  const name = raw.trim()
+  if (!name) return `请输入${label}`
+  if (/[\\/]/.test(name)) return `${label}不能包含路径分隔符`
+  if (/[\u0000-\u001f\u007f]/.test(name)) return `${label}不能包含控制字符`
+  if (name.length > 120) return `${label}过长（最多 120 个字符）`
+  return ''
+}
+
+async function moveFileToFolder(f: SqlFileMeta, raw: string) {
+  const folder = (raw || '').trim()
+  if (folder === f.folder) return
+  if (folder) {
+    const problem = sqlNameProblem(folder, '文件夹名')
+    if (problem) {
+      ElMessage.warning(problem)
+      await loadSqlFiles(false)
+      return
     }
-    return api.saveSqlFile({ dir, name, content, overwrite: true })
+  }
+  fileDialog.value.busy = true
+  try {
+    await api.updateSqlFile(f.id, { folder })
+    await loadSqlFiles(false)
+    ElMessage.success(folder ? `已移动到文件夹：${folder}` : '已移回未分组')
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+    await loadSqlFiles(false)
+  } finally {
+    fileDialog.value.busy = false
   }
 }
 
-function applySavedSql(res: { path: string; name: string }, content: string) {
-  props.tab.filePath = res.path
-  props.tab.title = res.name
-  savedSql.value = content
-  ElMessage.success(`已保存：${res.path}`)
+async function renameFolder(folder: string) {
+  let next: string
+  try {
+    const res = await ElMessageBox.prompt('输入新的文件夹名称（其中的查询会一起移动）', '重命名文件夹', {
+      inputValue: folder,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (v: string) => sqlNameProblem(v || '', '文件夹名') || true,
+    })
+    next = res.value.trim()
+  } catch {
+    return
+  }
+  if (next === folder) return
+  fileDialog.value.busy = true
+  try {
+    const res = await api.renameSqlFolder(folder, next)
+    await loadSqlFiles(false)
+    ElMessage.success(`已重命名文件夹：${res.folder}（${res.files} 个查询）`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    fileDialog.value.busy = false
+  }
 }
 
+async function removeFolder(folder: string) {
+  try {
+    await ElMessageBox.confirm(`删除文件夹「${folder}」？其中的查询会移回「未分组」，不会被删除。`, '删除文件夹', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  fileDialog.value.busy = true
+  try {
+    const res = await api.deleteSqlFolder(folder)
+    await loadSqlFiles(false)
+    ElMessage.success(`已删除文件夹，${res.moved} 个查询移回未分组`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    fileDialog.value.busy = false
+  }
+}
+
+// 保存到 SQL 文件库：已绑定文件直接覆盖内容，未绑定按当前标签名新建；全程不弹目录选择
 async function saveSqlFile() {
   const content = sql.value
   if (!content.trim()) {
     ElMessage.info('当前没有可保存的 SQL')
     return
   }
-  if (fileDialog.value.saving || fileDialog.value.loading) return
-  // 输入框可编辑：以输入框当前值为准，避免改完路径未回车仍保存到旧目录
-  const dir = (fileDialog.value.dirInput || fileDialog.value.listing?.dir || '').trim()
-  if (!dir) {
-    ElMessage.warning('请先选择保存目录')
-    return
-  }
-  const name = fileDialog.value.name.trim()
-  if (!name) {
-    ElMessage.warning('请输入文件名')
-    return
-  }
+  if (fileDialog.value.saving) return
   fileDialog.value.saving = true
   try {
-    const res = await persistSqlFile(dir, name, content, false)
-    if (!res) return
-    applySavedSql(res, content)
-    fileDialog.value.name = res.name
-    fileDialog.value.visible = false
+    if (props.tab.fileId) {
+      const meta = await api.updateSqlFile(props.tab.fileId, { content })
+      savedSql.value = content
+      props.tab.title = meta.name
+      ElMessage.success(`已保存：${meta.name}`)
+      return
+    }
+    const name = defaultSqlFileName()
+    try {
+      const meta = await api.createSqlFile({ name, content })
+      bindSqlFile(meta)
+      savedSql.value = content
+      ElMessage.success(`已保存到 SQL 文件库：${meta.name}`)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'SQL_FILE_EXISTS') {
+        ElMessage.warning(`已存在同名 SQL 文件「${name}」，请双击标签名重命名后再保存`)
+        return
+      }
+      throw e
+    }
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
@@ -699,15 +776,15 @@ async function saveSqlFile() {
   }
 }
 
-async function openSavedFile(f: SqlFileEntry, execute: boolean) {
+async function openSavedFile(f: SqlFileMeta, execute: boolean) {
   if (fileDialog.value.busy || (execute && executing.value)) return
   if (!(await confirmReplaceEditor())) return
   fileDialog.value.busy = true
   try {
-    const res = await api.readSqlFile(f.path)
+    const res = await api.readSqlFile(f.id)
     sql.value = res.content
     savedSql.value = res.content
-    props.tab.filePath = res.path
+    props.tab.fileId = res.id
     props.tab.title = res.name
     showMessages.value = false
     fileDialog.value.visible = false
@@ -723,24 +800,38 @@ async function openSavedFile(f: SqlFileEntry, execute: boolean) {
   }
 }
 
-// Ctrl/⌘ + S：已绑定文件时直接覆盖保存，否则打开保存对话框
-async function onSaveShortcut() {
-  if (executing.value) return
-  const filePath = props.tab.filePath
-  if (!filePath) {
-    await openFileDialog()
-    return
-  }
-  const content = sql.value
-  if (!content.trim()) {
-    ElMessage.info('当前没有可保存的 SQL')
-    return
-  }
+// 文件库里重命名：同步库中文件名，并更新已绑定该文件的查询标签标题
+async function renameSavedFile(f: SqlFileMeta) {
+  let next: string
   try {
-    const res = await persistSqlFile(pathDir(filePath), pathBase(filePath), content, true)
-    if (res) applySavedSql(res, content)
+    const res = await ElMessageBox.prompt('输入新的文件名称', '重命名 SQL 文件', {
+      inputValue: f.name,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (v: string) => {
+        const name = (v || '').trim()
+        if (!name) return '请输入文件名'
+        if (name.length > 120) return '文件名过长（最多 120 个字符）'
+        if (/[\\/]/.test(name)) return '文件名不能包含路径分隔符'
+        return true
+      },
+    })
+    next = res.value.trim()
+  } catch {
+    return
+  }
+  if (next === f.name) return
+  fileDialog.value.busy = true
+  try {
+    const meta = await api.updateSqlFile(f.id, { name: next })
+    f.name = meta.name
+    f.updatedAt = meta.updatedAt
+    store.applySqlFileRename(meta.id, meta.name)
+    ElMessage.success(`已重命名为：${meta.name}`)
   } catch (e) {
     ElMessage.error(errorMessage(e))
+  } finally {
+    fileDialog.value.busy = false
   }
 }
 
@@ -1380,20 +1471,11 @@ onBeforeUnmount(stopResize)
   max-height: 180px;
   overflow: auto;
 }
-/* 保存 / 打开 SQL 文件对话框 */
+/* SQL 文件库对话框 */
 .file-dialog {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.file-loc {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.file-loc .el-input {
-  flex: 1;
-  min-width: 0;
 }
 .file-list {
   height: 264px;
@@ -1401,6 +1483,59 @@ onBeforeUnmount(stopResize)
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel-2);
+}
+.folder-group {
+  border-bottom: 1px solid var(--border);
+}
+.folder-group:last-child {
+  border-bottom: none;
+}
+.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--panel-3);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.folder-head:hover .folder-name {
+  color: var(--accent);
+}
+.folder-caret {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+  transition: transform 0.12s;
+}
+.folder-caret.open {
+  transform: rotate(90deg);
+}
+.folder-ic {
+  flex: none;
+  font-size: 13px;
+  color: var(--accent);
+}
+.folder-name {
+  min-width: 0;
+  font-weight: 550;
+  color: var(--text);
+}
+.folder-count {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.folder-head .icon-btn {
+  width: 24px;
+  height: 24px;
 }
 .file-row {
   display: flex;
@@ -1411,35 +1546,36 @@ onBeforeUnmount(stopResize)
   border-bottom: 1px solid var(--border);
   font-size: 12.5px;
 }
+.file-row.in-folder {
+  padding-left: 26px;
+}
 .file-row:last-child {
   border-bottom: none;
 }
-.dir-row {
-  cursor: pointer;
-}
 .file-row:hover {
   background: var(--panel-3);
+}
+.file-row.current {
+  background: var(--accent-soft);
+}
+.file-folder-select {
+  flex: none;
+  width: 108px;
+}
+.file-folder-select :deep(.el-select__wrapper) {
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
 }
 .file-ic {
   flex: none;
   font-size: 14px;
   color: var(--text-3);
 }
-.file-ic.dir {
-  color: var(--accent);
-}
 .file-name {
   flex: 1;
   min-width: 0;
   color: var(--text);
-}
-.file-enter {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-.dir-row:hover .file-enter {
-  color: var(--accent);
 }
 .file-meta {
   flex: none;
@@ -1456,7 +1592,7 @@ onBeforeUnmount(stopResize)
   display: flex;
   justify-content: flex-end;
   gap: 4px;
-  width: 112px;
+  width: 158px;
 }
 .file-hint {
   display: flex;
@@ -1472,27 +1608,6 @@ onBeforeUnmount(stopResize)
 }
 .file-hint.err {
   color: var(--danger);
-}
-.file-save-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.file-save-row .el-input {
-  flex: none;
-  width: 240px;
-}
-.file-label {
-  flex: none;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.file-dir {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-3);
 }
 .file-tip {
   font-size: 11.5px;

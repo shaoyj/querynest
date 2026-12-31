@@ -151,7 +151,7 @@ python3 scripts/e2e.py
 
 ### 6.1 新增 API 接口
 1. `internal/api/routes.go` 的 `routeTable()` 登记路由（必须走路由表，勿直接 `mux.HandleFunc`）；
-2. 在对应 handler 文件中实现（`connections.go` / `tables.go` / `rows.go` / `query.go` / `export.go` / `import.go` / `redis.go` / `groups.go` / `files.go`），复用 `decodeBody`、`respondError`、`requireMode`、`writeJSON`；
+2. 在对应 handler 文件中实现（`connections.go` / `tables.go` / `rows.go` / `query.go` / `export.go` / `import.go` / `redis.go` / `groups.go` / `sqlfiles.go`），复用 `decodeBody`、`respondError`、`requireMode`、`writeJSON`；
 3. 在 `internal/mcp/catalog.go` 增加对应 MCP 工具（`Route` 与路由表完全一致，`Path` 用业务参数名占位，`Query` 列出查询串参数，非 JSON 响应标 `Raw: true`），并运行 `go test ./...` 确认 `TestEveryRouteCoveredByMCPTool` 通过；
 4. 前端 `api/index.ts` 加封装，`types.ts` 加类型；
 5. 更新 `docs/api.md` 与 `docs/mcp.md` 工具清单（及权限矩阵如涉及）。

@@ -141,15 +141,18 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | --- | --- | --- |
 | POST | `/api/export` | 把二维数据导出为 `csv` 或 `xlsx`：`{ format, columns, rows, name?, path? }`；`columns` 为列名字符串数组，也可直接传查询结果的 `{ name, type }` 列描述数组（自动取 `name`）；`rows` 最多 10 万行、列数 ≤500、请求体 ≤32MB，每行长度必须与 `columns` 一致；CSV 带 UTF-8 BOM（NULL 为空串、二进制对象输出十六进制摘要、对象输出 JSON），Excel 数字保持数值类型、二进制输出同样的十六进制摘要文本、表头加粗、冻结首行、列宽自适应；不传 `path` 时返回文件下载（`Content-Disposition`），传 `path`（支持 `~`，缺扩展名自动补，已有扩展名必须匹配 `.csv` / `.xlsx`，覆盖写入）时保存到本机并返回 `{ path, format, rows, bytes }` |
 
-### 本地 SQL 文件（保存 / 打开 / 直接执行）
+### SQL 文件库（保存在本地 SQLite）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/files?dir=` | 列出目录：`{ dir, parent, home, dirs: [{ name, path }], files: [{ name, path, size, modifiedAt }] }`；`dir` 省略或为 `~` 时为用户主目录；仅返回子目录与 `.sql` 文件（忽略隐藏项与非 `.sql` 文件）；目录不存在 404 |
-| POST | `/api/files/save` | `{ dir, name, content, overwrite? }` 保存 `.sql` 文件（内容上限 1MB）；`dir` 必填且必须为已存在目录（空值返回 400，不隐式落到主目录）；`name` 不能含路径分隔符，缺少扩展名自动补 `.sql`，非 `.sql` 扩展名返回 400；同名且未传 `overwrite: true` 返回 409 `FILE_EXISTS`；成功返回 `{ path, name, savedAt }` |
-| GET | `/api/files/read?path=` | 读取 `.sql` 文件（上限 2MB）返回 `{ path, name, content, size, modifiedAt }`（去除 UTF-8 BOM）；非 `.sql` 返回 400，路径不是普通文件返回 400，文件不存在 404 |
+| GET | `/api/sql-files` | 列出 SQL 文件库中的全部文件元信息（按更新时间倒序，不含内容）：`{ files: [{ id, name, folder, size, createdAt, updatedAt }] }`；`folder` 为空字符串表示未分组 |
+| POST | `/api/sql-files` | 新建 SQL 文件：`{ name, content, folder? }`（内容上限 1MB）；`name` 去首尾空白，不能含路径分隔符或控制字符，最长 120 个字符，忽略大小写唯一；`folder` 可省略或为空表示未分组，放到不存在的文件夹名时自动创建；成功返回 201 与 `{ id, name, folder, size, createdAt, updatedAt }`，同名返回 409 `SQL_FILE_EXISTS` |
+| GET | `/api/sql-files/{fileId}` | 读取文件完整内容：`{ id, name, folder, content, size, createdAt, updatedAt }`；文件不存在 404 `NOT_FOUND` |
+| PUT | `/api/sql-files/{fileId}` | 更新内容、重命名或移动到文件夹：`{ name?, folder?, content? }`（至少传一个；`folder` 传空字符串表示移回未分组；内容上限 1MB）；返回更新后的元信息；文件不存在 404，重名 409 `SQL_FILE_EXISTS` |
+| PUT | `/api/sql-files/folders/{folder}` | 重命名文件夹（其中全部文件一起移动）：`{ name }`（新文件夹名不能为空，规则同文件名）；返回 `{ folder, files: 移动的文件数 }`；原文件夹无文件 404，目标文件夹已存在 409 `SQL_FOLDER_EXISTS` |
+| DELETE | `/api/sql-files/folders/{folder}` | 删除文件夹：其中文件移回未分组（不删除文件），返回 `{ folder, moved }`；文件夹无文件 404 |
 
-> 该组接口仅用于 SQL 工作台保存、打开与直接执行本地 SQL 文件，受 `X-App-Token` 与同源校验保护；执行文件内容时仍由前端调用 `POST /api/query`，同样经过权限守卫。
+> SQL 文件库保存在本地 SQLite（`sql_files` 表），支撑 SQL 工作台的「保存 / 文件库 / 重命名 / 文件夹分组」，不读写用户目录下的 `.sql` 文件；文件夹按文件上的 `folder` 字段分组（无文件的文件夹不会保留），重命名 / 删除文件夹即批量修改该字段。受 `X-App-Token` 与同源校验保护；执行文件内容时仍由前端调用 `POST /api/query`，同样经过权限守卫。
 
 ### Redis（命令控制台 / 键空间）
 
