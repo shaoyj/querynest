@@ -114,11 +114,29 @@
     <section v-else class="pane dbs-pane">
       <div class="pane-head">
         <span class="pane-title">数据库</span>
-        <span class="count">{{ store.state.databases.length }}</span>
+        <span class="count">{{ dbCount }}</span>
         <span class="spacer"></span>
         <button v-if="isAdmin" class="icon-btn" title="新建数据库" :disabled="!conn" @click="openCreateDb">
           <el-icon><FolderAdd /></el-icon>
         </button>
+        <el-dropdown trigger="click" @command="onDbViewCmd">
+          <button class="icon-btn" :class="{ on: dbView.mode !== 'all' }" title="数据库显示设置" :disabled="!conn">
+            <el-icon><Filter /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="all">
+                <span class="view-opt"><span class="view-opt-mark"><el-icon v-if="dbView.mode === 'all'"><Check /></el-icon></span>展示全部数据库</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="pick">
+                <span class="view-opt"><span class="view-opt-mark"><el-icon v-if="dbView.mode === 'pick'"><Check /></el-icon></span>展示指定数据库…</span>
+              </el-dropdown-item>
+              <el-dropdown-item command="hidden">
+                <span class="view-opt"><span class="view-opt-mark"><el-icon v-if="dbView.mode === 'hidden'"><Check /></el-icon></span>隐藏全部数据库</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <button class="icon-btn" title="刷新" :disabled="!conn" @click="refresh">
           <el-icon><Refresh /></el-icon>
         </button>
@@ -135,78 +153,88 @@
         <div v-else-if="store.state.dbLoading && !store.state.databases.length" class="tree-hint">正在加载数据库…</div>
         <div v-else-if="store.state.dbError" class="tree-hint err">{{ store.state.dbError }}</div>
         <template v-else>
-          <template v-for="row in dbRows" :key="row.key">
-            <div
-              v-if="row.toggle"
-              class="sys-toggle"
-              :class="{ open: sysExpanded }"
-              :title="sysExpanded ? '收起系统数据库' : '展开系统数据库'"
-              @click="sysExpanded = !sysExpanded"
-            >
-              <el-icon class="chev" :class="{ open: sysExpanded }"><ArrowRight /></el-icon>
-              <span class="sys-label">系统数据库</span>
-              <span class="count">{{ systemDbs.length }}</span>
+          <div v-if="dbViewEmpty" class="tree-empty">
+            <p>{{ dbViewEmptyText }}</p>
+            <div v-if="accessibleDbs.length" class="tree-empty-actions">
+              <button class="btn sm" @click="setDbView('all')">展示全部数据库</button>
+              <button class="btn sm" @click="openPickDialog">选择数据库…</button>
             </div>
-            <template v-else-if="row.db">
+          </div>
+          <template v-else>
+            <template v-for="row in dbRows" :key="row.key">
+              <div v-if="row.label" class="db-section">{{ row.label }}</div>
               <div
-                class="db-node"
-                :class="{ active: store.state.activeDb === row.db.name }"
-                @click="onDbClick(row.db.name)"
+                v-else-if="row.toggle"
+                class="sys-toggle"
+                :class="{ open: sysExpanded }"
+                :title="sysExpanded ? '收起系统数据库' : '展开系统数据库'"
+                @click="sysExpanded = !sysExpanded"
               >
-                <el-icon class="chev" :class="{ open: isExpanded(row.db.name) }"><ArrowRight /></el-icon>
-                <el-icon class="db-icon"><Coin /></el-icon>
-                <span class="node-name ellipsis" :title="`${row.db.name}（${row.db.charset} / ${row.db.collation}）`">{{ row.db.name }}</span>
-                <span class="db-meta">{{ countLabel(row.db.name) }}</span>
-                <div class="node-actions" @click.stop>
-                  <button v-if="isAdmin" class="icon-btn sm" title="新建表" @click="createTable(row.db.name)">
-                    <el-icon><Plus /></el-icon>
-                  </button>
-                  <el-dropdown trigger="click" @command="(cmd: string) => onDbCmd(cmd, row.db!)">
-                    <button class="icon-btn sm" title="更多操作"><el-icon><MoreFilled /></el-icon></button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="info">数据库信息</el-dropdown-item>
-                        <el-dropdown-item command="quick">常用语句…</el-dropdown-item>
-                        <el-dropdown-item command="refresh">刷新表列表</el-dropdown-item>
-                        <el-dropdown-item v-if="isAdmin" command="create-table">新建表</el-dropdown-item>
-                        <el-dropdown-item v-if="isAdmin" command="open-sql">在 SQL 工作台打开</el-dropdown-item>
-                        <el-dropdown-item v-if="isAdmin" command="drop" divided>删除数据库…</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </div>
+                <el-icon class="chev" :class="{ open: sysExpanded }"><ArrowRight /></el-icon>
+                <span class="sys-label">系统数据库</span>
+                <span class="count">{{ systemDbs.length }}</span>
               </div>
-              <template v-if="isExpanded(row.db.name)">
-                <div v-if="store.state.objectsLoading[keyOf(row.db.name)]" class="tree-hint">加载表…</div>
-                <div v-else-if="store.state.objectsError[keyOf(row.db.name)]" class="tree-hint err">
-                  {{ store.state.objectsError[keyOf(row.db.name)] }}
-                </div>
-                <template v-else>
-                  <div
-                    v-for="t in visibleTables(row.db.name)"
-                    :key="t.name"
-                    class="table-node"
-                    :class="{ active: isActiveTable(row.db.name, t.name) }"
-                    @click="openTableData(row.db.name, t.name)"
-                  >
-                    <el-icon class="t-icon"><View v-if="t.type === 'VIEW'" /><Grid v-else /></el-icon>
-                    <span class="node-name ellipsis" :title="tableTooltip(t)">{{ t.name }}</span>
-                    <span v-if="t.type === 'VIEW'" class="tag">视图</span>
-                    <div class="node-actions" @click.stop>
-                      <button class="icon-btn sm" title="查看表结构" @click="openStructure(row.db.name, t.name)">
-                        <el-icon><Setting /></el-icon>
-                      </button>
-                      <button v-if="isAdmin" class="icon-btn sm" title="删除表" @click="dropTable(row.db.name, t)">
-                        <el-icon><Delete /></el-icon>
-                      </button>
-                    </div>
+              <template v-else-if="row.db">
+                <div
+                  class="db-node"
+                  :class="{ active: store.state.activeDb === row.db.name }"
+                  @click="onDbClick(row.db.name)"
+                >
+                  <el-icon class="chev" :class="{ open: isExpanded(row.db.name) }"><ArrowRight /></el-icon>
+                  <el-icon class="db-icon"><Coin /></el-icon>
+                  <span class="node-name ellipsis" :title="`${row.db.name}（${row.db.charset} / ${row.db.collation}）`">{{ row.db.name }}</span>
+                  <span class="db-meta">{{ countLabel(row.db.name) }}</span>
+                  <div class="node-actions" @click.stop>
+                    <button v-if="isAdmin" class="icon-btn sm" title="新建表" @click="createTable(row.db.name)">
+                      <el-icon><Plus /></el-icon>
+                    </button>
+                    <el-dropdown trigger="click" @command="(cmd: string) => onDbCmd(cmd, row.db!)">
+                      <button class="icon-btn sm" title="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="info">数据库信息</el-dropdown-item>
+                          <el-dropdown-item command="quick">常用语句…</el-dropdown-item>
+                          <el-dropdown-item command="refresh">刷新表列表</el-dropdown-item>
+                          <el-dropdown-item v-if="isAdmin" command="create-table">新建表</el-dropdown-item>
+                          <el-dropdown-item v-if="isAdmin" command="open-sql">在 SQL 工作台打开</el-dropdown-item>
+                          <el-dropdown-item v-if="isAdmin" command="drop" divided>删除数据库…</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
                   </div>
-                  <div v-if="!visibleTables(row.db.name).length" class="tree-hint">没有匹配的表</div>
+                </div>
+                <template v-if="isExpanded(row.db.name)">
+                  <div v-if="store.state.objectsLoading[keyOf(row.db.name)]" class="tree-hint">加载表…</div>
+                  <div v-else-if="store.state.objectsError[keyOf(row.db.name)]" class="tree-hint err">
+                    {{ store.state.objectsError[keyOf(row.db.name)] }}
+                  </div>
+                  <template v-else>
+                    <div
+                      v-for="t in visibleTables(row.db.name)"
+                      :key="t.name"
+                      class="table-node"
+                      :class="{ active: isActiveTable(row.db.name, t.name) }"
+                      @click="openTableData(row.db.name, t.name)"
+                    >
+                      <el-icon class="t-icon"><View v-if="t.type === 'VIEW'" /><Grid v-else /></el-icon>
+                      <span class="node-name ellipsis" :title="tableTooltip(t)">{{ t.name }}</span>
+                      <span v-if="t.type === 'VIEW'" class="tag">视图</span>
+                      <div class="node-actions" @click.stop>
+                        <button class="icon-btn sm" title="查看表结构" @click="openStructure(row.db.name, t.name)">
+                          <el-icon><Setting /></el-icon>
+                        </button>
+                        <button v-if="isAdmin" class="icon-btn sm" title="删除表" @click="dropTable(row.db.name, t)">
+                          <el-icon><Delete /></el-icon>
+                        </button>
+                      </div>
+                    </div>
+                    <div v-if="!visibleTables(row.db.name).length" class="tree-hint">没有匹配的表</div>
+                  </template>
                 </template>
               </template>
             </template>
+            <div v-if="!dbRows.length" class="tree-hint">没有匹配的数据库</div>
           </template>
-          <div v-if="!dbRows.length" class="tree-hint">没有匹配的数据库</div>
         </template>
       </div>
     </section>
@@ -252,13 +280,36 @@
         <button class="btn primary" :disabled="dbDialog.saving" @click="submitCreateDb">创建</button>
       </template>
     </el-dialog>
+
+    <!-- 展示指定数据库 -->
+    <el-dialog v-model="pickDialog.visible" title="展示指定数据库" width="420px" append-to-body :close-on-click-modal="false">
+      <p class="pick-hint">勾选需要在侧栏展示的数据库；未勾选的数据库不会出现在列表中，无权限访问的数据库不会列出。</p>
+      <div class="pick-tools">
+        <button class="btn sm" @click="pickAll">全选</button>
+        <button class="btn sm" @click="pickNone">清空</button>
+        <span class="pick-count">已选 {{ pickDialog.selected.length }} / {{ accessibleDbs.length }}</span>
+      </div>
+      <div class="pick-list">
+        <el-checkbox-group v-model="pickDialog.selected">
+          <el-checkbox v-for="d in accessibleDbs" :key="d.name" :value="d.name" class="pick-item">
+            <span class="pick-name ellipsis" :title="d.name">{{ d.name }}</span>
+            <span v-if="d.system" class="tag">系统</span>
+          </el-checkbox>
+        </el-checkbox-group>
+        <div v-if="!accessibleDbs.length" class="tree-hint">没有可访问的数据库</div>
+      </div>
+      <template #footer>
+        <button class="btn" @click="pickDialog.visible = false">取消</button>
+        <button class="btn primary" @click="submitPick">保存</button>
+      </template>
+    </el-dialog>
   </aside>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import {
-  ArrowRight, Coin, Delete, Edit, FolderAdd, FolderOpened, Grid, MoreFilled, Plus, Refresh, Search, Setting, View,
+  ArrowRight, Check, Coin, Delete, Edit, Filter, FolderAdd, FolderOpened, Grid, MoreFilled, Plus, Refresh, Search, Setting, View,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
@@ -271,6 +322,9 @@ const CONNS_H_KEY = 'querynest.sidebar.connsHeight'
 const filter = ref('')
 const expanded = ref<Set<string>>(new Set())
 const sysExpanded = ref(false)
+type DbViewMode = 'all' | 'pick' | 'hidden'
+const dbView = ref<{ mode: DbViewMode; names: string[] }>({ mode: 'all', names: [] })
+const pickDialog = reactive({ visible: false, selected: [] as string[] })
 const dbDialog = reactive({ visible: false, name: '', charset: 'utf8mb4', collation: '', saving: false })
 const collapsedGroups = ref<Set<string>>(new Set())
 const groupDialog = reactive({ visible: false, mode: 'create' as 'create' | 'rename', id: '', name: '', saving: false })
@@ -341,34 +395,147 @@ const keyOf = (db: string) => store.objKey(connId.value, db)
 const objectsOf = (db: string): Table[] => store.state.objects[keyOf(db)] || []
 const isExpanded = (db: string) => expanded.value.has(db) || !!filter.value.trim()
 
-const filteredDbNames = computed(() => {
-  const q = filter.value.trim().toLowerCase()
-  if (!q) return store.state.databases.filter((d) => isExpanded(d.name) || expanded.value.has(d.name))
-  return store.state.databases.filter(
-    (d) => d.name.toLowerCase().includes(q) || objectsOf(d.name).some((t) => t.name.toLowerCase().includes(q)),
+// 可访问的数据库（后端已按账号实际权限过滤，没有权限的库不会返回）
+const accessibleDbs = computed<Database[]>(() => store.state.databases)
+// 显示范围偏好：all 展示全部可访问库（系统库折叠）；pick 仅展示指定库；hidden 全部隐藏
+const scopedDbs = computed<Database[]>(() => {
+  if (dbView.value.mode === 'hidden') return []
+  if (dbView.value.mode === 'pick') {
+    const picked = new Set(dbView.value.names)
+    return accessibleDbs.value.filter((d) => picked.has(d.name))
+  }
+  return accessibleDbs.value
+})
+// 指定展示时系统库直接展示，不再折叠到「系统数据库」分组
+const scopedRegular = computed<Database[]>(() =>
+  dbView.value.mode === 'pick' ? scopedDbs.value : scopedDbs.value.filter((d) => !d.system),
+)
+const scopedSystem = computed<Database[]>(() =>
+  dbView.value.mode === 'pick' ? [] : scopedDbs.value.filter((d) => d.system),
+)
+const dbCount = computed(() => scopedRegular.value.length + scopedSystem.value.length)
+const dbViewEmpty = computed(() => dbView.value.mode === 'hidden' || (dbView.value.mode === 'pick' && !scopedDbs.value.length))
+const dbViewEmptyText = computed(() => {
+  if (!accessibleDbs.value.length) return '没有可访问的数据库'
+  if (dbView.value.mode === 'hidden') return '已隐藏全部数据库'
+  return '指定的数据库当前不可访问'
+})
+
+// 常用数据库排序：默认数据库置顶；其余常用库按使用频次从高到低（并列时当前选中库优先），未使用库保持默认顺序
+const regularGroups = computed(() => {
+  const usage = store.state.dbUsage[connId.value] || {}
+  const defaultDb = conn.value?.database || ''
+  const activeDb = store.state.activeDb
+  const isTop = (d: Database) => d.name === defaultDb || d.name === activeDb || (usage[d.name] || 0) > 0
+  const top: Database[] = []
+  const rest: Database[] = []
+  for (const d of scopedRegular.value) {
+    if (isTop(d)) top.push(d)
+    else rest.push(d)
+  }
+  const rank = (d: Database, key: 'default' | 'active') => (d.name === (key === 'default' ? defaultDb : activeDb) ? 1 : 0)
+  top.sort(
+    (a, b) =>
+      rank(b, 'default') - rank(a, 'default') ||
+      (usage[b.name] || 0) - (usage[a.name] || 0) ||
+      rank(b, 'active') - rank(a, 'active'),
   )
+  return { top, rest }
 })
-const regularDbs = computed<Database[]>(() => {
-  const q = filter.value.trim().toLowerCase()
-  const list = store.state.databases.filter((d) => !d.system)
-  return q ? filteredDbNames.value.filter((d) => !d.system) : list
-})
-const systemDbs = computed<Database[]>(() => {
-  const q = filter.value.trim().toLowerCase()
-  const list = store.state.databases.filter((d) => d.system)
-  return q ? filteredDbNames.value.filter((d) => d.system) : list
-})
+const matchesFilter = (d: Database, q: string): boolean =>
+  !q || d.name.toLowerCase().includes(q) || objectsOf(d.name).some((t) => t.name.toLowerCase().includes(q))
+const filteredTop = computed(() => regularGroups.value.top.filter((d) => matchesFilter(d, filter.value.trim().toLowerCase())))
+const filteredRest = computed(() => regularGroups.value.rest.filter((d) => matchesFilter(d, filter.value.trim().toLowerCase())))
+const systemDbs = computed(() => scopedSystem.value.filter((d) => matchesFilter(d, filter.value.trim().toLowerCase())))
+
+interface DbRow {
+  key: string
+  db: Database | null
+  toggle: boolean
+  label?: string
+}
 // 系统数据库默认折叠；搜索时直接展示命中项，不再额外点击展开
-const dbRows = computed<Array<{ key: string; db: Database | null; toggle: boolean }>>(() => {
-  const rows: Array<{ key: string; db: Database | null; toggle: boolean }> = regularDbs.value.map((db) => ({ key: db.name, db, toggle: false }))
+const dbRows = computed<DbRow[]>(() => {
+  const rows: DbRow[] = []
+  const q = filter.value.trim()
+  if (!q && filteredTop.value.length) rows.push({ key: '__frequent__', db: null, toggle: false, label: '常用' })
+  for (const db of filteredTop.value) rows.push({ key: db.name, db, toggle: false })
+  for (const db of filteredRest.value) rows.push({ key: db.name, db, toggle: false })
   if (!systemDbs.value.length) return rows
-  if (!filter.value.trim()) {
+  if (!q) {
     rows.push({ key: '__sys__', db: null, toggle: true })
     if (!sysExpanded.value) return rows
   }
   for (const db of systemDbs.value) rows.push({ key: db.name, db, toggle: false })
   return rows
 })
+
+// ---------- 数据库显示偏好（按数据源保存到 localStorage） ----------
+const dbViewKey = (cid: string) => `querynest.dbView.${cid}`
+
+function loadDbView(cid: string) {
+  let next: { mode: DbViewMode; names: string[] } = { mode: 'all', names: [] }
+  if (cid) {
+    try {
+      const raw = localStorage.getItem(dbViewKey(cid))
+      const parsed = raw ? JSON.parse(raw) : null
+      if (parsed && (parsed.mode === 'all' || parsed.mode === 'pick' || parsed.mode === 'hidden')) {
+        next = {
+          mode: parsed.mode,
+          names: Array.isArray(parsed.names) ? parsed.names.filter((n: unknown): n is string => typeof n === 'string') : [],
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  dbView.value = next
+}
+
+function setDbView(mode: DbViewMode, names: string[] = []) {
+  dbView.value = { mode, names }
+  const cid = connId.value
+  if (!cid) return
+  try {
+    localStorage.setItem(dbViewKey(cid), JSON.stringify(dbView.value))
+  } catch {
+    /* ignore */
+  }
+}
+
+function onDbViewCmd(cmd: string) {
+  if (cmd === 'all') setDbView('all')
+  else if (cmd === 'hidden') setDbView('hidden')
+  else if (cmd === 'pick') openPickDialog()
+}
+
+function openPickDialog() {
+  const all = accessibleDbs.value.map((d) => d.name)
+  const current =
+    dbView.value.mode === 'hidden'
+      ? []
+      : dbView.value.mode === 'pick'
+        ? dbView.value.names.filter((n) => all.includes(n))
+        : all
+  pickDialog.selected = current
+  pickDialog.visible = true
+}
+
+function pickAll() {
+  pickDialog.selected = accessibleDbs.value.map((d) => d.name)
+}
+
+function pickNone() {
+  pickDialog.selected = []
+}
+
+function submitPick() {
+  const accessible = new Set(accessibleDbs.value.map((d) => d.name))
+  const names = pickDialog.selected.filter((n) => accessible.has(n))
+  if (names.length) setDbView('pick', names)
+  else setDbView('hidden')
+  pickDialog.visible = false
+}
 
 function visibleTables(db: string): Table[] {
   const q = filter.value.trim().toLowerCase()
@@ -413,10 +580,22 @@ async function onDbClick(db: string) {
 }
 
 watch(
+  () => store.state.activeConnId,
+  (cid) => {
+    expanded.value = new Set()
+    filter.value = ''
+    sysExpanded.value = false
+    loadDbView(cid)
+    if (cid) store.ensureDbUsage(cid)
+  },
+  { immediate: true },
+)
+
+watch(
   () => [store.state.activeConnId, store.state.activeDb, store.state.databases.length] as const,
   async ([cid, db]) => {
     if (db && cid && store.connEngine(cid) !== 'redis') {
-      if (store.state.databases.some((d) => d.name === db && d.system)) sysExpanded.value = true
+      if (dbView.value.mode === 'all' && store.state.databases.some((d) => d.name === db && d.system)) sysExpanded.value = true
       if (!expanded.value.has(db)) {
         expanded.value.add(db)
         expanded.value = new Set(expanded.value)
@@ -425,15 +604,6 @@ watch(
     }
   },
   { immediate: true },
-)
-
-watch(
-  () => store.state.activeConnId,
-  () => {
-    expanded.value = new Set()
-    filter.value = ''
-    sysExpanded.value = false
-  },
 )
 
 async function refresh() {
@@ -1088,6 +1258,92 @@ async function submitCreateDb() {
 .sys-toggle .count {
   flex: none;
   font-weight: 400;
+}
+.icon-btn.on {
+  color: var(--accent);
+}
+.view-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.view-opt-mark {
+  width: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+.view-opt-mark .el-icon {
+  font-size: 12px;
+}
+.db-section {
+  padding: 6px 8px 2px;
+  font-size: 11px;
+  color: var(--text-3);
+  letter-spacing: 0.4px;
+  user-select: none;
+}
+.tree-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 12px;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+.tree-empty p {
+  margin: 0;
+}
+.tree-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.pick-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.pick-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.pick-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.pick-list {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.pick-item {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  margin-right: 0;
+}
+.pick-item :deep(.el-checkbox__label) {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pick-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
 }
 .db-node,
 .table-node {

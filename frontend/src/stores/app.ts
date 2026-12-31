@@ -28,6 +28,8 @@ export const state = reactive({
   objectsLoading: {} as Record<string, boolean>,
   objectsError: {} as Record<string, string>,
   activeDb: '',
+  // MySQL 数据库使用频次（按数据源分别保存在 localStorage，用于侧栏常用数据库置顶排序）
+  dbUsage: {} as Record<string, Record<string, number>>,
   tabs: [] as Tab[],
   activeTabKey: '',
   sidebarCollapsed: false,
@@ -266,9 +268,10 @@ export async function loadDatabases(connId: string) {
     } catch {
       /* ignore */
     }
+    // 默认选中库只从当前账号可访问的数据库中选取，避免把无权访问的默认库设为当前库
     const pick = [state.activeDb, saved, conn?.database || ''].find((n) => n && res.databases.some((d) => d.name === n))
-    if (pick) setActiveDb(pick)
-    else if (conn?.database) setActiveDb(conn.database)
+    if (pick) setActiveDb(pick, false)
+    else if (state.activeDb && !res.databases.some((d) => d.name === state.activeDb)) state.activeDb = ''
   } catch (e) {
     if (state.activeConnId !== connId) return
     state.dbError = errorMessage(e)
@@ -279,7 +282,7 @@ export async function loadDatabases(connId: string) {
   }
 }
 
-export function setActiveDb(db: string) {
+export function setActiveDb(db: string, track = true) {
   state.activeDb = db
   if (state.activeConnId) {
     try {
@@ -287,6 +290,38 @@ export function setActiveDb(db: string) {
     } catch {
       /* ignore */
     }
+    if (track && db && connEngine(state.activeConnId) !== 'redis') recordDbUsage(state.activeConnId, db)
+  }
+}
+
+// ensureDbUsage 读取（并缓存到响应式状态）指定数据源的数据库使用频次。
+export function ensureDbUsage(connId: string): Record<string, number> {
+  if (!connId) return {}
+  const cached = state.dbUsage[connId]
+  if (cached) return cached
+  const usage: Record<string, number> = {}
+  try {
+    const raw = localStorage.getItem(`querynest.dbUsage.${connId}`)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (parsed && typeof parsed === 'object') {
+      for (const [name, count] of Object.entries(parsed)) {
+        if (typeof count === 'number' && count > 0) usage[name] = count
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  state.dbUsage[connId] = usage
+  return usage
+}
+
+function recordDbUsage(connId: string, db: string) {
+  const usage = ensureDbUsage(connId)
+  usage[db] = (usage[db] || 0) + 1
+  try {
+    localStorage.setItem(`querynest.dbUsage.${connId}`, JSON.stringify(usage))
+  } catch {
+    /* ignore */
   }
 }
 
