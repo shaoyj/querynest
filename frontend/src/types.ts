@@ -326,6 +326,29 @@ export interface Tab {
   connId: string
   db: string
   table?: string
+  /** 查询标签绑定的本地 .sql 文件绝对路径（保存 / 打开后记录） */
+  filePath?: string
+}
+
+export interface SqlFileEntry {
+  name: string
+  path: string
+  size?: number
+  modifiedAt?: string
+}
+
+export interface SqlDirListing {
+  dir: string
+  parent: string
+  home: string
+  dirs: SqlFileEntry[]
+  files: SqlFileEntry[]
+}
+
+export interface SqlFileContent {
+  path: string
+  name: string
+  content: string
 }
 
 export type FieldKind = 'int' | 'string' | 'text' | 'date' | 'json' | 'binary' | 'other'

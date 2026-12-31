@@ -14,6 +14,9 @@
       <button class="btn sm" :disabled="!sql.trim()" title="格式化 SQL" @click="formatSql">
         <el-icon><MagicStick /></el-icon>格式化
       </button>
+      <button class="btn sm" title="保存 SQL 到本地文件（Ctrl/⌘ + S），也可打开或直接执行已保存的 .sql 文件" @click="openFileDialog">
+        <el-icon><DocumentChecked /></el-icon>保存
+      </button>
       <button class="btn sm" :disabled="!sql.trim()" title="收藏当前 SQL" @click="openFavDialog()">
         <el-icon><Star /></el-icon>收藏
       </button>
@@ -42,7 +45,7 @@
     </div>
 
     <div class="editor-wrap" :style="{ height: editorHeight + 'px' }">
-      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" />
+      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" @save="onSaveShortcut" />
     </div>
     <div class="splitter" title="拖动调整编辑区高度" @mousedown.prevent="startResize"></div>
 
@@ -247,23 +250,96 @@
         <button class="btn primary" :disabled="favDialog.saving" @click="submitFavorite">{{ favDialog.saving ? '保存中…' : '保存收藏' }}</button>
       </template>
     </el-dialog>
+
+    <!-- 保存 / 打开本地 SQL 文件 -->
+    <el-dialog v-model="fileDialog.visible" title="保存 SQL 文件" width="700px" append-to-body :close-on-click-modal="false">
+      <div class="file-dialog">
+        <div class="file-loc">
+          <button class="btn sm" :disabled="!fileDialog.listing?.parent" title="进入上一级目录" @click="navigateDir(fileDialog.listing?.parent || '')">
+            <el-icon><ArrowUp /></el-icon>上级
+          </button>
+          <el-input
+            v-model="fileDialog.dirInput"
+            size="small"
+            placeholder="目录路径，回车跳转"
+            @keyup.enter="navigateDir(fileDialog.dirInput)"
+          >
+            <template #prefix><el-icon><FolderOpened /></el-icon></template>
+          </el-input>
+          <button class="btn sm" :disabled="!fileDialog.home" title="回到用户主目录" @click="navigateDir(fileDialog.home)">主目录</button>
+        </div>
+        <div class="file-list">
+          <div v-if="fileDialog.loading" class="file-hint">正在读取目录…</div>
+          <div v-else-if="fileDialog.error" class="file-hint err">
+            <el-icon><Warning /></el-icon>
+            <span>{{ fileDialog.error }}</span>
+          </div>
+          <template v-else>
+            <div
+              v-for="d in fileDialog.listing?.dirs || []"
+              :key="d.path"
+              class="file-row dir-row"
+              :title="d.path"
+              @click="navigateDir(d.path)"
+            >
+              <el-icon class="file-ic dir"><Folder /></el-icon>
+              <span class="file-name ellipsis">{{ d.name }}</span>
+              <span class="file-enter">进入</span>
+            </div>
+            <div v-for="f in fileDialog.listing?.files || []" :key="f.path" class="file-row">
+              <el-icon class="file-ic"><Document /></el-icon>
+              <span class="file-name ellipsis" :title="f.path">{{ f.name }}</span>
+              <span class="file-meta">{{ formatTime(f.modifiedAt || '') }}</span>
+              <span class="file-meta size">{{ formatBytes(f.size || 0) }}</span>
+              <div class="file-ops">
+                <button class="btn sm" :disabled="fileDialog.busy" title="加载到当前查询，不执行" @click="openSavedFile(f, false)">打开</button>
+                <button class="btn sm" :disabled="fileDialog.busy || executing" title="加载到当前查询并立即执行" @click="openSavedFile(f, true)">执行</button>
+              </div>
+            </div>
+            <div v-if="!(fileDialog.listing?.dirs.length || fileDialog.listing?.files.length)" class="file-hint">
+              该目录下没有子目录或 .sql 文件
+            </div>
+          </template>
+        </div>
+        <div class="file-save-row">
+          <span class="file-label">文件名</span>
+          <el-input
+            v-model="fileDialog.name"
+            size="small"
+            placeholder="例如：日报查询.sql（自动补 .sql）"
+            @keyup.enter="saveSqlFile"
+          />
+          <span class="file-label">目录</span>
+          <span class="file-dir ellipsis" :title="fileDialog.listing?.dir || fileDialog.dirInput">{{ fileDialog.listing?.dir || fileDialog.dirInput }}</span>
+        </div>
+        <div class="file-tip">保存为当前目录下的 .sql 文件；点击文件行的「执行」可直接加载并执行已保存的文件。</div>
+      </div>
+      <template #footer>
+        <button class="btn" @click="fileDialog.visible = false">关闭</button>
+        <button class="btn primary" :disabled="!sql.trim() || fileDialog.saving || fileDialog.loading" @click="saveSqlFile">
+          {{ fileDialog.saving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  CaretRight, ChatLineSquare, CircleCheck, CircleClose, Clock, CollectionTag, Delete, DocumentCopy,
-  Download, Edit, EditPen, FolderAdd, Grid, Key, MagicStick, MoreFilled, Notebook, Plus, Star, VideoPlay, Warning,
+  ArrowUp, CaretRight, ChatLineSquare, CircleCheck, CircleClose, Clock, CollectionTag, Delete, Document,
+  DocumentChecked, DocumentCopy, Download, Edit, EditPen, Folder, FolderAdd, FolderOpened, Grid, Key, MagicStick,
+  MoreFilled, Notebook, Plus, Star, VideoPlay, Warning,
 } from '@element-plus/icons-vue'
 import { format } from 'sql-formatter'
 import { api } from '@/api'
-import { errorMessage } from '@/api/http'
+import { ApiError, errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import MonacoEditor from './MonacoEditor.vue'
 import DataGrid, { type GridColumn } from './DataGrid.vue'
-import { downloadText, formatDuration, formatTime, toCSV, toTSV, truncate } from '@/utils/format'
-import type { ExecResult, Favorite, HistoryItem, Tab } from '@/types'
+import { downloadText, formatBytes, formatDuration, formatTime, toCSV, toTSV, truncate } from '@/utils/format'
+import { getPref, setPref } from '@/utils/prefs'
+import type { ExecResult, Favorite, HistoryItem, SqlDirListing, SqlFileEntry, Tab } from '@/types'
 
 const props = defineProps<{ tab: Tab }>()
 const connId = computed(() => props.tab.connId)
@@ -272,6 +348,8 @@ const TIMEOUTS = [10, 30, 60, 120, 300]
 const MAXROWS = [200, 500, 1000, 5000, 10000]
 
 const sql = ref('')
+// 最近一次从文件加载或保存到文件时的内容，用于打开其他文件前提示未保存修改
+const savedSql = ref('')
 const executing = ref(false)
 const queryId = ref('')
 const results = ref<ExecResult[]>([])
@@ -480,6 +558,185 @@ function exportResultCsv() {
   const csv = toCSV(r.columns.map((c) => c.name), r.rows || [])
   downloadText(`query_result_${Date.now()}.csv`, csv, 'text/csv;charset=utf-8')
   ElMessage.success('CSV 已导出')
+}
+
+// ---------- 本地 SQL 文件：保存 / 打开 / 直接执行 ----------
+const fileDialog = ref({
+  visible: false,
+  loading: false,
+  saving: false,
+  busy: false,
+  error: '',
+  dirInput: '',
+  name: '',
+  home: '',
+  listing: null as SqlDirListing | null,
+})
+let dirSeq = 0
+
+const pathBase = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1)
+const pathDir = (p: string) => {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  if (i < 0) return ''
+  return i === 0 ? p.slice(0, 1) : p.slice(0, i)
+}
+
+function defaultSqlFileName(): string {
+  const title = (props.tab.title || '').trim().replace(/[\\/:*?"<>|]/g, '_')
+  return `${title || '查询'}.sql`
+}
+
+async function loadDir(target: string) {
+  const seq = ++dirSeq
+  fileDialog.value.loading = true
+  fileDialog.value.error = ''
+  try {
+    const res = await api.listSqlFiles(target)
+    if (seq !== dirSeq) return
+    fileDialog.value.listing = res
+    fileDialog.value.dirInput = res.dir
+    fileDialog.value.home = res.home || ''
+    setPref('querynest.sqlDir', res.dir)
+  } catch (e) {
+    if (seq !== dirSeq) return
+    fileDialog.value.listing = null
+    fileDialog.value.error = errorMessage(e)
+  } finally {
+    if (seq === dirSeq) fileDialog.value.loading = false
+  }
+}
+
+async function navigateDir(target: string) {
+  await loadDir((target || '').trim())
+}
+
+async function openFileDialog() {
+  const filePath = props.tab.filePath || ''
+  fileDialog.value.name = filePath ? pathBase(filePath) : defaultSqlFileName()
+  fileDialog.value.error = ''
+  fileDialog.value.listing = null
+  fileDialog.value.home = ''
+  const remembered = filePath ? pathDir(filePath) : getPref('querynest.sqlDir') || ''
+  fileDialog.value.dirInput = remembered
+  fileDialog.value.visible = true
+  await loadDir(remembered)
+  // 记住的目录已不存在时回到主目录
+  if (fileDialog.value.error && remembered) await loadDir('')
+}
+
+async function confirmReplaceEditor(): Promise<boolean> {
+  if (!sql.value.trim() || sql.value === savedSql.value) return true
+  try {
+    await ElMessageBox.confirm('当前编辑区内容与上次打开或保存的文件不一致，继续将替换编辑区内容，是否继续？', '替换编辑区内容', {
+      confirmButtonText: '继续',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function saveSqlFile() {
+  const content = sql.value
+  if (!content.trim()) {
+    ElMessage.info('当前没有可保存的 SQL')
+    return
+  }
+  if (fileDialog.value.saving) return
+  // 输入框可编辑：以输入框当前值为准，避免改完路径未回车仍保存到旧目录
+  const dir = (fileDialog.value.dirInput || fileDialog.value.listing?.dir || '').trim()
+  if (!dir) {
+    ElMessage.warning('请先选择保存目录')
+    return
+  }
+  const name = fileDialog.value.name.trim()
+  if (!name) {
+    ElMessage.warning('请输入文件名')
+    return
+  }
+  fileDialog.value.saving = true
+  try {
+    let res: { path: string; name: string }
+    try {
+      res = await api.saveSqlFile({ dir, name, content, overwrite: false })
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'FILE_EXISTS') throw e
+      try {
+        await ElMessageBox.confirm(`「${name}」已存在，是否覆盖？`, '覆盖文件', {
+          confirmButtonText: '覆盖',
+          cancelButtonText: '取消',
+          type: 'warning',
+        })
+      } catch {
+        return
+      }
+      res = await api.saveSqlFile({ dir, name, content, overwrite: true })
+    }
+    props.tab.filePath = res.path
+    props.tab.title = res.name
+    savedSql.value = content
+    fileDialog.value.name = res.name
+    fileDialog.value.visible = false
+    ElMessage.success(`已保存：${res.path}`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    fileDialog.value.saving = false
+  }
+}
+
+async function openSavedFile(f: SqlFileEntry, execute: boolean) {
+  if (fileDialog.value.busy || (execute && executing.value)) return
+  if (!(await confirmReplaceEditor())) return
+  fileDialog.value.busy = true
+  try {
+    const res = await api.readSqlFile(f.path)
+    sql.value = res.content
+    savedSql.value = res.content
+    props.tab.filePath = res.path
+    props.tab.title = res.name
+    showMessages.value = false
+    fileDialog.value.visible = false
+    if (execute) {
+      await run(false)
+    } else {
+      ElMessage.success(`已打开 ${res.name}`)
+    }
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    fileDialog.value.busy = false
+  }
+}
+
+// Ctrl/⌘ + S：已绑定文件时直接覆盖保存，否则打开保存对话框
+async function onSaveShortcut() {
+  if (executing.value) return
+  const filePath = props.tab.filePath
+  if (!filePath) {
+    await openFileDialog()
+    return
+  }
+  const content = sql.value
+  if (!content.trim()) {
+    ElMessage.info('当前没有可保存的 SQL')
+    return
+  }
+  try {
+    const res = await api.saveSqlFile({
+      dir: pathDir(filePath),
+      name: pathBase(filePath),
+      content,
+      overwrite: true,
+    })
+    savedSql.value = content
+    props.tab.title = res.name
+    ElMessage.success(`已保存：${res.path}`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
 }
 
 // ---------- 历史 / 收藏 ----------
@@ -1117,5 +1374,123 @@ onBeforeUnmount(stopResize)
   word-break: break-word;
   max-height: 180px;
   overflow: auto;
+}
+/* 保存 / 打开 SQL 文件对话框 */
+.file-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.file-loc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.file-loc .el-input {
+  flex: 1;
+  min-width: 0;
+}
+.file-list {
+  height: 264px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.file-row:last-child {
+  border-bottom: none;
+}
+.dir-row {
+  cursor: pointer;
+}
+.file-row:hover {
+  background: var(--panel-3);
+}
+.file-ic {
+  flex: none;
+  font-size: 14px;
+  color: var(--text-3);
+}
+.file-ic.dir {
+  color: var(--accent);
+}
+.file-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+.file-enter {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.dir-row:hover .file-enter {
+  color: var(--accent);
+}
+.file-meta {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.file-meta.size {
+  width: 62px;
+  text-align: right;
+}
+.file-ops {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 112px;
+}
+.file-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 140px;
+  padding: 16px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-align: center;
+}
+.file-hint.err {
+  color: var(--danger);
+}
+.file-save-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.file-save-row .el-input {
+  flex: none;
+  width: 240px;
+}
+.file-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.file-dir {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.file-tip {
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 </style>

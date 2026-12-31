@@ -61,6 +61,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'run'): void
   (e: 'run-selection'): void
+  (e: 'save'): void
 }>()
 
 type Monaco = typeof import('monaco-editor')
@@ -221,6 +222,7 @@ onMounted(async () => {
   })
   editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => emit('run'))
   editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => emit('run-selection'))
+  editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => emit('save'))
   ready.value = true
   editor.focus()
 })

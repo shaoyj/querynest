@@ -64,6 +64,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/favorites/{id}", s.handleUpdateFavorite)
 	mux.HandleFunc("DELETE /api/favorites/{id}", s.handleDeleteFavorite)
 
+	// 本地 SQL 文件：保存 / 打开 / 直接执行（仅 .sql 文件）
+	mux.HandleFunc("GET /api/files", s.handleListSQLFiles)
+	mux.HandleFunc("POST /api/files/save", s.handleSaveSQLFile)
+	mux.HandleFunc("GET /api/files/read", s.handleReadSQLFile)
+
 	// Redis：命令执行与键浏览（与 SQL 工作台独立的查询接口）
 	mux.HandleFunc("POST /api/redis/exec", s.handleRedisExec)
 	mux.HandleFunc("GET /api/redis/keys", s.handleRedisKeys)

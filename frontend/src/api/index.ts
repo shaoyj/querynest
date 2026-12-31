@@ -2,7 +2,7 @@ import { request, requestBlob } from './http'
 import type {
   AlterOp, Connection, ConnectionInput, CreateTableRequest, Database, DdlResult, ExecResult,
   Favorite, Group, HistoryItem, QueryResponse, RedisExecResponse, RedisKeyDetail, RedisKeysResponse,
-  RowsQuery, RowsResult, Table, TableStructure, TestResult, CellInput,
+  RowsQuery, RowsResult, SqlDirListing, SqlFileContent, Table, TableStructure, TestResult, CellInput,
 } from '@/types'
 
 const seg = (s: string) => encodeURIComponent(s)
@@ -74,6 +74,12 @@ export const api = {
   updateFavorite: (id: string, payload: { title?: string; groupId?: string }) =>
     request<{ favorite: Favorite }>('PUT', `/api/favorites/${seg(id)}`, payload),
   deleteFavorite: (id: string) => request<{ ok: boolean }>('DELETE', `/api/favorites/${seg(id)}`),
+
+  // 本地 SQL 文件（保存到指定目录 / 打开 / 执行已保存文件）
+  listSqlFiles: (dir?: string) => request<SqlDirListing>('GET', `/api/files${dir ? `?dir=${seg(dir)}` : ''}`),
+  saveSqlFile: (payload: { dir: string; name: string; content: string; overwrite?: boolean }) =>
+    request<{ path: string; name: string; savedAt: string }>('POST', '/api/files/save', payload),
+  readSqlFile: (path: string) => request<SqlFileContent>('GET', `/api/files/read?path=${seg(path)}`),
 
   // Redis：命令执行与键浏览（与 SQL 工作台相互独立）
   redisExec: (payload: { queryId?: string; connectionId: string; db?: string; args?: string[]; command?: string; timeoutMs?: number }) =>
