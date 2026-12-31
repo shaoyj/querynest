@@ -200,12 +200,17 @@ func notFound(msg string) error {
 }
 
 func decodeBody(r *http.Request, v any) error {
+	return decodeBodyLimit(r, v, maxBodyBytes)
+}
+
+// decodeBodyLimit 与 decodeBody 相同，但允许指定请求体上限（CSV 导入等大请求使用）。
+func decodeBodyLimit(r *http.Request, v any, limit int64) error {
 	defer r.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return badRequest("读取请求内容失败")
 	}
-	if len(raw) > maxBodyBytes {
+	if int64(len(raw)) > limit {
 		return badRequest("请求内容过大")
 	}
 	if len(strings.TrimSpace(string(raw))) == 0 {

@@ -99,6 +99,9 @@
               <div class="filter-hint">多个条件之间为 AND 关系；IN 的值用逗号分隔，可用引号包裹含逗号的值。</div>
             </div>
           </el-popover>
+          <button class="btn sm" :disabled="!writable || importDialog.importing" title="从本地 CSV 文件导入数据到当前表（需要普通及以上模式）" @click="openImport">
+            <el-icon><Upload /></el-icon>{{ importDialog.importing ? '导入中…' : '导入 CSV' }}
+          </button>
           <button class="btn sm" :disabled="exporting || !fields.length" title="按当前筛选/排序导出全部匹配数据" @click="exportCsv">
             <el-icon><Download /></el-icon>{{ exporting ? '导出中…' : '导出 CSV' }}
           </button>
@@ -197,6 +200,48 @@
       @saved="onRowSaved"
     />
 
+    <!-- 导入 CSV -->
+    <el-dialog v-model="importDialog.visible" title="导入 CSV 数据" width="560px" append-to-body :close-on-click-modal="false">
+      <div class="import-dialog">
+        <div class="import-file">
+          <input ref="importFileInput" type="file" accept=".csv,text/csv" class="import-file-input" @change="onImportFileChange" />
+          <button class="btn sm" :disabled="importDialog.importing" @click="pickImportFile">
+            <el-icon><FolderOpened /></el-icon>选择 CSV 文件
+          </button>
+          <span v-if="importDialog.fileName" class="import-file-name ellipsis" :title="importDialog.fileName">
+            {{ importDialog.fileName }} · {{ formatBytes(importDialog.fileSize) }} · {{ importDialog.encoding }}
+          </span>
+          <span v-else class="import-hint">支持 UTF-8 与 GBK/GB18030 编码，最大 16MB</span>
+        </div>
+        <div class="import-opts">
+          <label class="import-opt">
+            <input v-model="importDialog.hasHeader" type="checkbox" />首行为表头（按列名匹配表字段）
+          </label>
+          <label class="import-opt">
+            <input v-model="importDialog.emptyAsNull" type="checkbox" />空字段写入 NULL
+          </label>
+          <label class="import-opt">
+            分隔符
+            <select v-model="importDialog.delimiter" class="import-select">
+              <option value=",">逗号 ,</option>
+              <option value=";">分号 ;</option>
+              <option :value="'\t'">制表符 Tab</option>
+              <option value="|">竖线 |</option>
+            </select>
+          </label>
+        </div>
+        <div class="import-tip">
+          导入到 <span class="mono">{{ db }}.{{ table }}</span>：单个事务批量写入，任一行失败整体回滚；表头按列名匹配字段，空字段与类型转换以表结构约束为准。
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn" :disabled="importDialog.importing" @click="importDialog.visible = false">取消</button>
+        <button class="btn primary" :disabled="!importDialog.csv || importDialog.importing" @click="submitImport">
+          {{ importDialog.importing ? '导入中…' : '开始导入' }}
+        </button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="sqlDialog.visible" title="当前查询 SQL 预览" width="720px" append-to-body>
       <pre class="sql-preview"><code>{{ sqlDialog.text }}</code></pre>
       <div class="sql-note">说明：服务端实际执行使用参数化查询（值不会拼接进 SQL）；分页数据单次最多读取 500 行。</div>
@@ -212,14 +257,14 @@
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeft, ArrowRight, CircleClose, Close, CopyDocument, Delete, Document, DocumentCopy, Download,
-  Filter, Grid, Lock, Plus, Refresh, Search, Setting, View, Warning,
+  Filter, FolderOpened, Grid, Lock, Plus, Refresh, Search, Setting, Upload, View, Warning,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import DataGrid, { type GridColumn } from './DataGrid.vue'
 import RowDialog from './RowDialog.vue'
-import { cellText, copyText, downloadBlob, fieldSpecFromColumn, formatDuration, quoteIdent, rowToObject } from '@/utils/format'
+import { cellText, copyText, downloadBlob, fieldSpecFromColumn, formatBytes, formatDuration, quoteIdent, rowToObject } from '@/utils/format'
 import type { Filter as RowFilter, RowsResult, Sort, Tab, TableStructure, FieldSpec, CellValue } from '@/types'
 
 const props = defineProps<{ tab: Tab; embedded?: boolean }>()
@@ -499,6 +544,91 @@ async function deleteSelected() {
     reload()
   } catch (e) {
     ElMessage.error(errorMessage(e))
+  }
+}
+
+// ---------- 导入 CSV ----------
+const MAX_IMPORT_BYTES = 16 * 1024 * 1024
+const importFileInput = ref<HTMLInputElement | null>(null)
+const importDialog = reactive({
+  visible: false,
+  fileName: '',
+  fileSize: 0,
+  encoding: '',
+  csv: '',
+  hasHeader: true,
+  emptyAsNull: true,
+  delimiter: ',',
+  importing: false,
+})
+
+function openImport() {
+  if (!writable.value) return
+  importDialog.fileName = ''
+  importDialog.fileSize = 0
+  importDialog.encoding = ''
+  importDialog.csv = ''
+  importDialog.hasHeader = true
+  importDialog.emptyAsNull = true
+  importDialog.delimiter = ','
+  importDialog.importing = false
+  importDialog.visible = true
+}
+
+function pickImportFile() {
+  importFileInput.value?.click()
+}
+
+async function onImportFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 允许重复选择同一文件
+  if (!file) return
+  if (file.size > MAX_IMPORT_BYTES) {
+    ElMessage.warning('CSV 文件不能超过 16MB')
+    return
+  }
+  try {
+    const buf = await file.arrayBuffer()
+    let encoding = 'UTF-8'
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    } catch {
+      // 非合法 UTF-8 时按 GB18030 解码（兼容常见 Excel 导出的 GBK CSV）
+      text = new TextDecoder('gb18030').decode(buf)
+      encoding = 'GB18030'
+    }
+    importDialog.fileName = file.name
+    importDialog.fileSize = file.size
+    importDialog.encoding = encoding
+    importDialog.csv = text.replace(/^\uFEFF/, '')
+  } catch (err) {
+    ElMessage.error('读取文件失败：' + errorMessage(err))
+  }
+}
+
+async function submitImport() {
+  if (!importDialog.csv.trim()) {
+    ElMessage.warning('请先选择 CSV 文件')
+    return
+  }
+  if (importDialog.importing) return
+  importDialog.importing = true
+  try {
+    const res = await api.importCsv(connId.value, db.value, table.value, {
+      csv: importDialog.csv,
+      hasHeader: importDialog.hasHeader,
+      emptyAsNull: importDialog.emptyAsNull,
+      delimiter: importDialog.delimiter,
+    })
+    ElMessage.success(`已导入 ${res.inserted} 行到 ${table.value}（列：${res.columns.join('、')}）`)
+    importDialog.visible = false
+    await reloadAll()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    importDialog.importing = false
   }
 }
 
@@ -869,5 +999,61 @@ watch(
   margin-top: 8px;
   font-size: 11.5px;
   color: var(--text-3);
+}
+.import-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.import-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.import-file-input {
+  display: none;
+}
+.import-file-name {
+  font-size: 12.5px;
+  color: var(--text-2);
+  min-width: 0;
+}
+.import-hint {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.import-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.import-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.import-select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+}
+.import-tip {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
 }
 </style>

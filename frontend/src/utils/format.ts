@@ -51,21 +51,15 @@ export function cellDisplay(v: CellValue): CellDisplay {
   }
 }
 
-function csvEscape(s: string): string {
-  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"'
-  return s
-}
-
-export function toCSV(headers: string[], rows: CellValue[][]): string {
-  const lines = [headers.map(csvEscape).join(',')]
-  for (const r of rows) lines.push(r.map((v) => csvEscape(cellText(v))).join(','))
-  return '\uFEFF' + lines.join('\r\n') + '\r\n'
-}
-
-export function toTSV(headers: string[], rows: CellValue[][]): string {
-  const clean = (s: string) => s.replace(/\t/g, ' ').replace(/\r?\n/g, ' ')
-  const lines = [headers.map(clean).join('\t')]
-  for (const r of rows) lines.push(r.map((v) => clean(cellText(v))).join('\t'))
+/**
+ * 生成与表格所见一致的制表符分隔文本（复制结果用）：
+ * 单元格取 cellDisplay 的展示文本（NULL、截断的二进制、换行转 ⏎ 等），
+ * 粘贴到纯文本编辑器后列对齐与页面显示基本相同。
+ */
+export function toDisplayTSV(headers: string[], rows: CellValue[][]): string {
+  const cleanHeader = (h: string) => h.replace(/[\t\r\n]+/g, ' ')
+  const lines = [headers.map(cleanHeader).join('\t')]
+  for (const r of rows) lines.push(r.map((v) => cellDisplay(v).text).join('\t'))
   return lines.join('\n')
 }
 

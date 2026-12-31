@@ -10,69 +10,93 @@ import (
 	"time"
 )
 
-// routes 集中登记全部 API 路由，便于总览接口。
+// apiRoute 是一条本地 API 路由。skipMCP 非空表示该路由明确不要求对应 MCP 工具
+// （由 api 包的路由覆盖测试校验：除显式跳过外，每条路由都必须被至少一个 MCP 工具覆盖）。
+type apiRoute struct {
+	method  string
+	pattern string
+	handler http.HandlerFunc
+	skipMCP string
+}
+
+// routeTable 集中登记全部 API 路由，便于总览接口与 MCP 覆盖校验。
+func (s *Server) routeTable() []apiRoute {
+	return []apiRoute{
+		// 元信息与设置
+		{"GET", "/api/meta", s.handleMeta, ""},
+		{"GET", "/api/settings", s.handleGetSettings, ""},
+		{"PUT", "/api/settings", s.handlePutSettings, ""},
+		{"PUT", "/api/settings/prefs", s.handlePutPrefs, ""},
+
+		// 分组（数据源分组 / SQL 收藏分组）
+		{"GET", "/api/groups", s.handleListGroups, ""},
+		{"POST", "/api/groups", s.handleCreateGroup, ""},
+		{"PUT", "/api/groups/{id}", s.handleUpdateGroup, ""},
+		{"DELETE", "/api/groups/{id}", s.handleDeleteGroup, ""},
+
+		// 数据源
+		{"GET", "/api/connections", s.handleListConnections, ""},
+		{"POST", "/api/connections", s.handleCreateConnection, ""},
+		{"PUT", "/api/connections/{id}", s.handleUpdateConnection, ""},
+		{"DELETE", "/api/connections/{id}", s.handleDeleteConnection, ""},
+		{"POST", "/api/connections/test", s.handleTestConnection, ""},
+		{"POST", "/api/connections/{id}/ping", s.handlePingConnection, ""},
+
+		// 数据库
+		{"GET", "/api/connections/{id}/databases", s.handleListDatabases, ""},
+		{"POST", "/api/connections/{id}/databases", s.handleCreateDatabase, ""},
+		{"DELETE", "/api/connections/{id}/databases/{db}", s.handleDropDatabase, ""},
+		{"GET", "/api/connections/{id}/databases/{db}/info", s.handleDatabaseInfo, ""},
+		{"GET", "/api/connections/{id}/databases/{db}/objects", s.handleListObjects, ""},
+
+		// 数据表结构与 DDL
+		{"GET", "/api/connections/{id}/databases/{db}/tables", s.handleListObjects, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables", s.handleCreateTable, ""},
+		{"GET", "/api/connections/{id}/databases/{db}/tables/{table}/structure", s.handleTableStructure, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/alter", s.handleAlterTable, ""},
+		{"DELETE", "/api/connections/{id}/databases/{db}/tables/{table}", s.handleDropTable, ""},
+
+		// 数据记录 DML
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/rows/query", s.handleQueryRows, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleInsertRow, ""},
+		{"PUT", "/api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleUpdateRow, ""},
+		{"DELETE", "/api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleDeleteRows, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/rows/duplicate", s.handleDuplicateRow, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/rows/export", s.handleExportRows, ""},
+		{"POST", "/api/connections/{id}/databases/{db}/tables/{table}/rows/import", s.handleImportRows, ""},
+
+		// SQL 工作台
+		{"POST", "/api/query", s.handleQuery, ""},
+		{"POST", "/api/query/cancel", s.handleCancelQuery, ""},
+		{"GET", "/api/history", s.handleHistory, ""},
+		{"DELETE", "/api/history", s.handleClearHistory, ""},
+		{"GET", "/api/favorites", s.handleFavorites, ""},
+		{"POST", "/api/favorites", s.handleAddFavorite, ""},
+		{"PUT", "/api/favorites/{id}", s.handleUpdateFavorite, ""},
+		{"DELETE", "/api/favorites/{id}", s.handleDeleteFavorite, ""},
+
+		// 导出（CSV / Excel）
+		{"POST", "/api/export", s.handleExport, ""},
+
+		// 本地 SQL 文件：保存 / 打开 / 直接执行（仅 .sql 文件）
+		{"GET", "/api/files", s.handleListSQLFiles, ""},
+		{"POST", "/api/files/save", s.handleSaveSQLFile, ""},
+		{"GET", "/api/files/read", s.handleReadSQLFile, ""},
+
+		// Redis：命令执行与键浏览（与 SQL 工作台独立的查询接口）
+		{"POST", "/api/redis/exec", s.handleRedisExec, ""},
+		{"GET", "/api/redis/keys", s.handleRedisKeys, ""},
+		{"GET", "/api/redis/key", s.handleRedisKey, ""},
+
+		// MCP（Model Context Protocol）JSON-RPC 入口
+		{"POST", "/api/mcp", s.handleMCP, "MCP 协议入口自身，由 stdio 桥接或 HTTP 客户端直接调用"},
+	}
+}
+
 func (s *Server) routes(mux *http.ServeMux) {
-	// 元信息与设置
-	mux.HandleFunc("GET /api/meta", s.handleMeta)
-	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
-	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
-	mux.HandleFunc("PUT /api/settings/prefs", s.handlePutPrefs)
-
-	// 分组（数据源分组 / SQL 收藏分组）
-	mux.HandleFunc("GET /api/groups", s.handleListGroups)
-	mux.HandleFunc("POST /api/groups", s.handleCreateGroup)
-	mux.HandleFunc("PUT /api/groups/{id}", s.handleUpdateGroup)
-	mux.HandleFunc("DELETE /api/groups/{id}", s.handleDeleteGroup)
-
-	// 数据源
-	mux.HandleFunc("GET /api/connections", s.handleListConnections)
-	mux.HandleFunc("POST /api/connections", s.handleCreateConnection)
-	mux.HandleFunc("PUT /api/connections/{id}", s.handleUpdateConnection)
-	mux.HandleFunc("DELETE /api/connections/{id}", s.handleDeleteConnection)
-	mux.HandleFunc("POST /api/connections/test", s.handleTestConnection)
-	mux.HandleFunc("POST /api/connections/{id}/ping", s.handlePingConnection)
-
-	// 数据库
-	mux.HandleFunc("GET /api/connections/{id}/databases", s.handleListDatabases)
-	mux.HandleFunc("POST /api/connections/{id}/databases", s.handleCreateDatabase)
-	mux.HandleFunc("DELETE /api/connections/{id}/databases/{db}", s.handleDropDatabase)
-	mux.HandleFunc("GET /api/connections/{id}/databases/{db}/info", s.handleDatabaseInfo)
-	mux.HandleFunc("GET /api/connections/{id}/databases/{db}/objects", s.handleListObjects)
-
-	// 数据表结构与 DDL
-	mux.HandleFunc("GET /api/connections/{id}/databases/{db}/tables", s.handleListObjects)
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables", s.handleCreateTable)
-	mux.HandleFunc("GET /api/connections/{id}/databases/{db}/tables/{table}/structure", s.handleTableStructure)
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables/{table}/alter", s.handleAlterTable)
-	mux.HandleFunc("DELETE /api/connections/{id}/databases/{db}/tables/{table}", s.handleDropTable)
-
-	// 数据记录 DML
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables/{table}/rows/query", s.handleQueryRows)
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleInsertRow)
-	mux.HandleFunc("PUT /api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleUpdateRow)
-	mux.HandleFunc("DELETE /api/connections/{id}/databases/{db}/tables/{table}/rows", s.handleDeleteRows)
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables/{table}/rows/duplicate", s.handleDuplicateRow)
-	mux.HandleFunc("POST /api/connections/{id}/databases/{db}/tables/{table}/rows/export", s.handleExportRows)
-
-	// SQL 工作台
-	mux.HandleFunc("POST /api/query", s.handleQuery)
-	mux.HandleFunc("POST /api/query/cancel", s.handleCancelQuery)
-	mux.HandleFunc("GET /api/history", s.handleHistory)
-	mux.HandleFunc("DELETE /api/history", s.handleClearHistory)
-	mux.HandleFunc("GET /api/favorites", s.handleFavorites)
-	mux.HandleFunc("POST /api/favorites", s.handleAddFavorite)
-	mux.HandleFunc("PUT /api/favorites/{id}", s.handleUpdateFavorite)
-	mux.HandleFunc("DELETE /api/favorites/{id}", s.handleDeleteFavorite)
-
-	// 本地 SQL 文件：保存 / 打开 / 直接执行（仅 .sql 文件）
-	mux.HandleFunc("GET /api/files", s.handleListSQLFiles)
-	mux.HandleFunc("POST /api/files/save", s.handleSaveSQLFile)
-	mux.HandleFunc("GET /api/files/read", s.handleReadSQLFile)
-
-	// Redis：命令执行与键浏览（与 SQL 工作台独立的查询接口）
-	mux.HandleFunc("POST /api/redis/exec", s.handleRedisExec)
-	mux.HandleFunc("GET /api/redis/keys", s.handleRedisKeys)
-	mux.HandleFunc("GET /api/redis/key", s.handleRedisKey)
+	for _, rt := range s.routeTable() {
+		mux.HandleFunc(rt.method+" "+rt.pattern, rt.handler)
+	}
 }
 
 // handleStatic 提供嵌入的前端静态资源；index.html 会注入当前会话令牌。

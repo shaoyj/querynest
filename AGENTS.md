@@ -46,6 +46,7 @@ python3 scripts/e2e.py
 │   ├── INDEX.md                        文档导航（新增/修改文档必须登记）
 │   ├── architecture.md                 架构、数据流、SQLite 模型、权限守卫、安全与性能
 │   ├── api.md                          API 契约、请求头、错误码、权限矩阵
+│   ├── mcp.md                          本地 MCP 服务：桥接配置、工具清单、安全边界与同步流程
 │   ├── usage.md                        使用教程（MySQL 工作台 / 常用语句 / Redis）
 │   ├── security-performance.md         测试环境、验证方法、实测结果、未覆盖项
 │   ├── third-party-licenses.md         第三方依赖与许可证
@@ -66,7 +67,7 @@ python3 scripts/e2e.py
 │       ├── stores/app.ts               全局单例状态与标签页管理（无 Pinia）
 │       ├── styles/theme.css            浅 / 深主题 CSS 变量与通用样式
 │       ├── utils/
-│       │   ├── format.ts               单元格展示、CSV/TSV、剪贴板、时间/字节格式化
+│       │   ├── format.ts               单元格展示、所见即所得 TSV、剪贴板、时间/字节格式化
 │       │   ├── quickSql.ts             常用 SQL 模板注册表、参数校验、SQL 生成、词法着色
 │       │   └── redis.ts                Redis 类型标签、TTL 格式化、回复文本化、写命令判断
 │       └── components/
@@ -77,19 +78,24 @@ python3 scripts/e2e.py
 │           └── Redis：RedisConsoleTab（REPL）/ RedisReplyView（回复渲染）
 │                     RedisKeyBrowser（侧栏键空间）/ RedisKeyTab（分类型键详情）
 └── backend/
-    ├── main.go                         参数解析、随机令牌、监听、自动打开浏览器、优雅退出
+    ├── main.go                         参数解析、`mcp` stdio 子命令、随机令牌、监听、runtime.json、自动打开浏览器、优雅退出
     └── internal/
         ├── api/                        HTTP 层：安全中间件、路由、处理器、统一错误
         │   ├── server.go               Server、secure 中间件（Host/Origin/Token/CSP）、JSON 与错误
-        │   ├── routes.go               全部路由登记 + 静态资源服务（index.html 注入令牌）
+        │   ├── routes.go               声明式路由表 routeTable（含 skipMCP 标注）+ 静态资源服务（index.html 注入令牌）
         │   ├── connections.go          数据源 CRUD、测试、ping、逻辑库列表（按 engine 分支）
         │   ├── groups.go               数据源分组 / SQL 收藏分组（同一套 kind 模型）
         │   ├── query.go                SQL 工作台执行、取消、历史、收藏
+        │   ├── export.go               导出 CSV / Excel（POST /api/export，可选 path 写本地）
+        │   ├── import.go               CSV 导入表（POST .../rows/import，normal+）
+        │   ├── mcp.go                  POST /api/mcp 与 MCP 工具的进程内回环执行
         │   ├── redis.go                Redis 命令执行、键空间扫描、键详情读取
         │   ├── tables.go               库/表 DDL、表结构、结构变更（?preview=1 仅生成 SQL）
         │   └── rows.go                 表数据分页查询、增改删、复制、CSV 导出
+        ├── mcp/                        MCP 协议与工具目录（catalog / rpc / stdio / runtime）
+        ├── xlsx/                       最小单工作表 .xlsx 生成器（纯标准库）
         ├── guard/                      MySQL SQL 词法分析与三级权限守卫（guard.go + guard_test.go）
-        ├── sqlx/                       MySQL 访问层：pool / meta / result / dml / alter
+        ├── sqlx/                       MySQL 访问层：pool / meta / result / dml / alter / import
         ├── redisx/                     Redis 访问层（纯标准库）：resp / command / client / guard + 测试
         ├── config/                     SQLite 本地存储（store.go + store_test.go）
         ├── secret/                     系统凭据库 + AES-256-GCM 回退（接口永不返回密码）
@@ -139,14 +145,16 @@ python3 scripts/e2e.py
 9. **真实数据验证**：`go test ./...` 与 `pnpm build` 只是最低门槛；涉及数据库/Redis 的改动要用真实实例验证（见第 7 节），UI 改动要在真实浏览器检查布局、交互与浅/深色主题。
 10. **不手改生成物**：`backend/internal/web/dist/`、`frontend/src/auto-imports.d.ts`、`frontend/src/components.d.ts` 是构建/插件产物；`dist/` 与 `.dev-data/` 已忽略。
 11. **`__APP_TOKEN__` 占位符**：`frontend/index.html` 必须保留 `<meta name="app-token" content="__APP_TOKEN__" />`，后端 `serveIndex` 依赖它注入会话令牌。
+12. **API 与 MCP 同步**：新增 / 修改 API 路由必须在 `backend/internal/mcp/catalog.go` 登记对应工具（或在该路由 `skipMCP` 写明不暴露原因）；`go test ./...` 的 `TestEveryRouteCoveredByMCPTool` 会强制校验「路由 ↔ 工具」双向一致，遗漏即失败。工具调用只做「参数 → 本地 API」映射，不得绕过服务端校验。
 
 ## 6. 常见修改配方
 
 ### 6.1 新增 API 接口
-1. `internal/api/routes.go` 登记路由；
-2. 在对应 handler 文件中实现（`connections.go` / `tables.go` / `rows.go` / `query.go` / `redis.go` / `groups.go`），复用 `decodeBody`、`respondError`、`requireMode`、`writeJSON`；
-3. 前端 `api/index.ts` 加封装，`types.ts` 加类型；
-4. 更新 `docs/api.md`（及权限矩阵如涉及）。
+1. `internal/api/routes.go` 的 `routeTable()` 登记路由（必须走路由表，勿直接 `mux.HandleFunc`）；
+2. 在对应 handler 文件中实现（`connections.go` / `tables.go` / `rows.go` / `query.go` / `export.go` / `import.go` / `redis.go` / `groups.go` / `files.go`），复用 `decodeBody`、`respondError`、`requireMode`、`writeJSON`；
+3. 在 `internal/mcp/catalog.go` 增加对应 MCP 工具（`Route` 与路由表完全一致，`Path` 用业务参数名占位，`Query` 列出查询串参数，非 JSON 响应标 `Raw: true`），并运行 `go test ./...` 确认 `TestEveryRouteCoveredByMCPTool` 通过；
+4. 前端 `api/index.ts` 加封装，`types.ts` 加类型；
+5. 更新 `docs/api.md` 与 `docs/mcp.md` 工具清单（及权限矩阵如涉及）。
 
 ### 6.2 新增常用 SQL 模板
 - 只改 `frontend/src/utils/quickSql.ts`：在 `QUICK_SQL_TEMPLATES` 增加模板（分类、id、标题、描述、所需权限 `require`、字段定义、`build(values, ctx)`、是否 `dangerous`）。
@@ -190,6 +198,7 @@ python3 scripts/e2e.py
 | `docs/INDEX.md` | 全部文档导航（新增文档必须登记） |
 | `docs/architecture.md` | 架构、目录、数据流、SQLite 模型、守卫、安全与性能设计 |
 | `docs/api.md` | 接口契约、错误码、SQL / Redis 权限矩阵 |
+| `docs/mcp.md` | 本地 MCP 服务配置、全量工具清单、安全边界与新增 API 同步流程 |
 | `docs/usage.md` | 使用教程（含常用语句模板与 Redis 数据源） |
 | `docs/security-performance.md` | 验证环境、测试方法、实测数据、未覆盖项 |
 | `docs/third-party-licenses.md` | 第三方依赖与许可证 |

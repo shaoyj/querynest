@@ -118,6 +118,7 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | DELETE | `/api/connections/{id}/databases/{db}/tables/{table}/rows` | 批量删除（normal+）：`{ rows: [...] }`，最多 1000 行，事务内逐条执行 |
 | POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/duplicate` | 复制记录（排除自增主键与生成列） |
 | POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/export` | 按当前筛选 / 排序导出 CSV（流式，UTF-8 BOM，最多 50 万行） |
+| POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/import` | CSV 导入（normal+）：`{ csv?, path?, hasHeader?(默认 true), delimiter?(默认 ","), emptyAsNull?(默认 true) }`；`csv` 与 `path` 二选一（`path` 为 UTF-8 本地 CSV 文件，≤32MB）；默认首行按列名映射字段、空字段写 NULL，最多 5 万行，单事务批量写入（失败整体回滚，报错含记录序号）；返回 `{ inserted, rows, columns }` |
 
 `CellInput`：`{ "set": true, "value": "..." }` 或 `{ "set": false }` 表示 NULL。二进制值在响应中为 `{"$binary":"0x..","$size":N,"$truncated":true}`。
 
@@ -133,6 +134,12 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | POST | `/api/favorites` | `{ connectionId?, database?, groupId?, title?, sql }` 收藏当前 SQL；标题为空取首行前 60 字符 |
 | PUT | `/api/favorites/{id}` | `{ title?, groupId? }` 重命名或移动分组（`groupId: ""` 移到未分组） |
 | DELETE | `/api/favorites/{id}` | 删除收藏 |
+
+### 导出（CSV / Excel）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/export` | 把二维数据导出为 `csv` 或 `xlsx`：`{ format, columns, rows, name?, path? }`；`columns` 为列名字符串数组，也可直接传查询结果的 `{ name, type }` 列描述数组（自动取 `name`）；`rows` 最多 10 万行、列数 ≤500、请求体 ≤32MB，每行长度必须与 `columns` 一致；CSV 带 UTF-8 BOM（NULL 为空串、二进制对象输出十六进制摘要、对象输出 JSON），Excel 数字保持数值类型、二进制输出同样的十六进制摘要文本、表头加粗、冻结首行、列宽自适应；不传 `path` 时返回文件下载（`Content-Disposition`），传 `path`（支持 `~`，缺扩展名自动补，已有扩展名必须匹配 `.csv` / `.xlsx`，覆盖写入）时保存到本机并返回 `{ path, format, rows, bytes }` |
 
 ### 本地 SQL 文件（保存 / 打开 / 直接执行）
 
@@ -151,6 +158,14 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | POST | `/api/redis/exec` | 执行单条 Redis 命令。请求：`{ queryId?, connectionId, db?, args?: string[], command?: string, timeoutMs? }`（`args` 为结构化参数优先，否则解析 `command` 命令行，支持单双引号与反斜杠转义）。总是返回 HTTP 200：`{ reply?, error?, elapsedMs, canceled?, command }`；`reply` 为 `{ type: "simple"\|"error"\|"integer"\|"bulk"\|"nil"\|"array", text?, int?, items?, truncated?, size? }`，批量字符串超过 256KB 截断并带 `truncated/size`，数组最多 5000 项。权限拒绝返回 403 `PERMISSION_DENIED`；执行结果写入历史记录（`SQL=command`）。 |
 | GET | `/api/redis/keys?connectionId=&db=&pattern=&cursor=&count=` | 以 `SCAN` 分页列出键：`{ keys: [{ key, type, ttl }], cursor, done, elapsedMs }`；`type` / `ttl` 由 SCAN 结果经 pipeline 回填；`count` 默认 200（上限 1000），重复游标自动去重。 |
 | GET | `/api/redis/key?connectionId=&db=&key=` | 读取单个键的结构化内容：`{ key, type, exists, ttl, length, truncated, value?, valueSize?, pairs?, list?, members?, zset?, stream? }`。String 读取前 256KB；Hash 通过 `HSCAN` 收集前 500 个字段；List 前 500 项；Set 前 500 个成员；ZSet 前 500 个成员及分数；Stream 前 100 条（只读）。 |
+
+### MCP（Model Context Protocol）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/mcp` | JSON-RPC 2.0 入口（`X-App-Token` + 同源校验）：支持 `initialize`、`ping`、`tools/list`、`tools/call`，通知返回 202 无响应体；工具目录与配置见 [mcp.md](mcp.md) |
+
+> 每次 `tools/call` 都通过进程内回环请求走完整本地 API 链路（路由 → 安全中间件 → `requireMode` / `guard.Check` / `redisx.Check`），与界面操作受同一套权限与校验约束。
 
 ### 静态资源
 

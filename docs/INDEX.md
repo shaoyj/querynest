@@ -9,6 +9,7 @@
 | [llms.txt](../llms.txt) | 面向 AI 工具 / AI 搜索的精简项目索引与文档链接 |
 | [architecture.md](architecture.md) | 设计目标、技术选型、目录结构、数据流、SQLite 数据模型、SQL / Redis 权限守卫、查询与安全方案、性能方案 |
 | [api.md](api.md) | 本地 API 约定、请求头与错误码、全部接口、权限矩阵 |
+| [mcp.md](mcp.md) | 本地 MCP 服务：stdio 桥接配置、全量工具清单、安全边界与新增 API 时的工具同步流程 |
 | [usage.md](usage.md) | 基本使用教程：数据源与分组、表数据、结构修改、SQL 工作台、常用语句模板、Redis 数据源、SQL 收藏分组、常见问题 |
 | [security-performance.md](security-performance.md) | 测试环境、自动化测试范围、性能实测数据、安全验证清单、未覆盖的验证项 |
 | [third-party-licenses.md](third-party-licenses.md) | 第三方依赖版本与许可证清单 |

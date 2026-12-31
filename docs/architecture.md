@@ -40,6 +40,7 @@
 ├── .cursor/rules/querynest.mdc       Cursor 规则（指向 AGENTS.md）
 ├── docs/
 │   ├── INDEX.md                  文档导航
+│   ├── mcp.md                    本地 MCP 服务：桥接方式、工具清单、安全边界与同步流程
 │   ├── seo.md                    SEO 与仓库元信息
 │   └── assets/                   Logo（SVG / PNG）与 OG 封面图
 ├── scripts/
@@ -58,15 +59,25 @@
 │       │   ├── groups.go         分组 CRUD（数据源分组 / SQL 收藏分组）
 │       │   ├── tables.go         表 / 视图对象、结构、建表、改表（预览）、删表
 │       │   ├── rows.go           分页查询、增改删、复制、流式 CSV 导出
+│       │   ├── import.go         CSV 导入表（normal+，单事务批量写入）
 │       │   ├── query.go          SQL 工作台执行、取消、历史、收藏
-│       │   ├── files.go          本地 .sql 文件列出、保存、读取
+│       │   ├── export.go         二维数据导出 CSV / Excel（可选写入本地文件）
+│       │   ├── mcp.go            /api/mcp 入口与 MCP 工具的进程内回环执行
+│       │   ├── files.go          本地 .sql 文件列出、保存、读取，路径解析辅助
 │       │   └── redis.go          Redis 命令执行、键空间扫描、键详情读取
+│       ├── mcp/                  MCP 协议与工具目录（纯标准库）
+│       │   ├── catalog.go        全部 MCP 工具声明（与路由表一一覆盖）
+│       │   ├── rpc.go            JSON-RPC 2.0 分发（initialize / tools/list / tools/call）
+│       │   ├── stdio.go          `querynest mcp` stdio 桥接
+│       │   └── runtime.go        数据目录 runtime.json（地址 + 令牌）读写
+│       ├── xlsx/                 最小单工作表 .xlsx 生成器（archive/zip + XML，纯标准库）
 │       ├── guard/                SQL 词法分析与操作权限判定
 │       ├── sqlx/                 MySQL 访问层
 │       │   ├── pool.go           连接池缓存、标识符 / 类型 / 字符串校验、友好错误
 │       │   ├── meta.go           版本、库列表、对象列表、表结构、库 / 表 DDL
 │       │   ├── result.go         同连接多语句执行、结果集扫描与值转换
 │       │   ├── dml.go            筛选 / 排序 / 分页查询、单行增改删、复制、CSV 导出
+│       │   ├── import.go         CSV 解析、表头映射、事务批量 INSERT（附 planCSVImport 纯函数单测）
 │       │   └── alter.go          ColumnDef / AlterOp → ALTER / CREATE SQL 生成与执行
 │       ├── redisx/               Redis 访问层（纯标准库）
 │       │   ├── resp.go           RESP2 编解码、批量截断与数组上限
@@ -90,7 +101,7 @@
         │   ├── RedisReplyView.vue    按命令与回复类型结构化渲染
         │   ├── RedisKeyBrowser.vue   键空间 SCAN 浏览与新建 / 删除键
         │   └── RedisKeyTab.vue       分类型键详情与编辑
-        ├── utils/format.ts      单元格展示、CSV / TSV、剪贴板、时间与字节格式化等
+        ├── utils/format.ts      单元格展示、所见即所得 TSV（toDisplayTSV）、剪贴板、时间与字节格式化等
         ├── utils/quickSql.ts    内置 SQL 模板注册表、参数校验与 SQL 生成、词法着色
         ├── utils/redis.ts       Redis 类型标签、TTL 格式化、回复文本化
         └── styles/theme.css     浅 / 深主题 CSS 变量与通用样式
@@ -106,7 +117,8 @@
 6. 业务处理器按 `connectionId` 取连接配置与已保存密码，从连接池取 `*sql.DB`；对写操作做权限校验与参数校验，再访问数据库。
 7. SQL 工作台流程：`guard.Check(mode, sql)` 词法分析并逐条判定权限 → 在超时 context 中登记可取消的 `queryId` → 获取并发信号量 → 在**同一个** `*sql.Conn` 上执行 `USE db` 与全部语句（保证多语句会话一致）→ 结果或错误映射为统一结构返回 → 写入历史（最多 200 条）。常用语句面板复用该流程（模板在前端生成 SQL 后调用 `/api/query`）。
 8. Redis 流程：处理器按 `connectionId` 解析配置与密码 → `redisx.Check(mode, args)` 分级校验命令 → 从 Redis 连接池取连接（`AUTH` / `SELECT db` 后复用）→ 以 RESP 数组写入参数并读取回复（批量超过 256KB 截断、数组最多 5000 项、嵌套 32 层）→ 写入历史；键空间通过 `SCAN` 游标分页并 pipeline 回填 `TYPE` / `TTL`，键详情按类型读取前 500 项 / 256KB。
-9. 进程收到 SIGINT / SIGTERM 后 `http.Server.Shutdown`（5 秒超时）、关闭全部连接池（MySQL 与 Redis）、关闭 SQLite，打印退出提示。
+9. MCP 流程：主程序启动后把 `{ url, token, pid, version }` 写入数据目录 `runtime.json`（0600，退出时仅清理属于本进程的文件）；AI 客户端通过 `querynest mcp` 子命令（stdio 桥接）逐行转发 JSON-RPC 到 `POST /api/mcp`。服务端 `internal/mcp` 解析 `initialize` / `tools/list` / `tools/call`，工具调用按 `internal/mcp/catalog.go` 的声明映射为一次**进程内回环 HTTP 请求**（带 `X-App-Token`，走完整 `secure` 中间件与权限守卫），再原样返回 API JSON 或错误文本。路由表 `routeTable()` 与工具目录由单测强制覆盖，新增路由必须同步登记工具。
+10. 进程收到 SIGINT / SIGTERM 后 `http.Server.Shutdown`（5 秒超时）、关闭全部连接池（MySQL 与 Redis）、关闭 SQLite，打印退出提示。
 
 ## 5. 数据模型（本地 SQLite）
 
@@ -169,11 +181,12 @@ Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `S
 | 密码泄漏 | 密码只存于凭据库 / 加密文件；API 响应只返回 `hasPassword`；日志与错误信息不打印密码；SQLite 结构中没有密码列 |
 | 越权操作 | 服务端 `requireMode` 强制校验 + SQL 词法守卫 + Redis 命令分级守卫；数据库 / 表删除必须 `?confirm=<name>` 精确匹配；系统库禁止删除；常用语句高危模板执行前二次确认 |
 | SQL 注入 | 元数据与 DML 的表名 / 列名均经 `ValidateIdent` 并反引号引用；值参数化；LIKE 通配符转义；DDL 类型经 `ValidateType` 字符白名单，默认值表达式仅允许白名单函数；常用语句模板对标识符反引号转义、对字符串单引号与反斜杠转义；Redis 参数以 RESP 二进制块写入，不拼接命令文本 |
-| 本地文件访问 | 不提供任意文件读写接口；除嵌入的 `dist` 静态资源（路径经 `fs.ValidPath` 校验）外，仅提供 SQL 工作台专用的本地 `.sql` 文件接口（`/api/files*`）：只列出子目录与 `.sql` 文件，保存/读取仅接受 `.sql` 扩展名，文件名禁止路径分隔符，保存内容 ≤1MB、读取 ≤2MB，且同样受 `X-App-Token` 与同源校验保护 |
+| 本地文件访问 | 不提供任意文件读写接口；除嵌入的 `dist` 静态资源（路径经 `fs.ValidPath` 校验）外，仅提供本机单用户工具所需的受限文件能力（均受 `X-App-Token` 与同源校验保护）：SQL 工作台 `.sql` 文件接口（`/api/files*`，只列子目录与 `.sql`，保存 ≤1MB、读取 ≤2MB，文件名禁路径分隔符）；导出接口 `POST /api/export` 仅在显式传 `path` 时写入该本地路径（扩展名必须为 `.csv` / `.xlsx`）；CSV 导入 `rows/import` 的 `path` 仅读取 ≤32MB 的 UTF-8 CSV 文件；MCP 运行时信息 `runtime.json` 以 0600 保存于数据目录 |
+| AI 越权调用 | 本地 MCP 不附带任何旁路：`/api/mcp` 需要会话令牌，工具执行通过进程内回环调用完整 API（`secure` 中间件 + `requireMode` + SQL / Redis 守卫）；stdio 桥接仅从 0600 的 `runtime.json` 或环境变量读取令牌；`/api/mcp` 自身不映射回工具 |
 
 ## 9. 性能方案
 
-- 后端：连接池复用、查询并发上限、超时与取消、分页（LIMIT/OFFSET）、结果行数上限、流式 CSV 导出、结构变更后只清理相关缓存（`pool.Close(id)`）。
+- 后端：连接池复用、查询并发上限、超时与取消、分页（LIMIT/OFFSET）、结果行数上限、流式 CSV 导出、结构变更后只清理相关缓存（`pool.Close(id)`）；CSV 导入按占位符上限分批多行 INSERT（单事务），导出完全在内存生成且 Excel 由纯标准库 zip+XML 写出，不引入第三方依赖。
 - 本地存储：SQLite 单连接 + WAL + 互斥锁，单次写入为本地事务，避免每次操作读写整个 JSON 文件；历史表超过 200 条在同一事务内裁剪。
 - Redis：连接复用与逻辑库分组、哈希 / ZSet 等成对结果用 pipeline 批量回填，键空间 `SCAN` 分页而非 `KEYS *`，键详情按类型限制扫描字段数与数组长度，避免大 key 阻塞。
 - 前端：Monaco 与 Element Plus 按需加载；`DataGrid` 虚拟滚动（固定行高，仅渲染可视区域）；结果与表格数据用普通 `ref` 而非深层 `reactive`；标签页用 `KeepAlive` 保持编辑状态，切换标签不重复执行 SQL；结构信息按 `conn:db` 缓存，表数据通过 `tableRev` 版本号在结构变更后精确刷新；搜索输入防抖。

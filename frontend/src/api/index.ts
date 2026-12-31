@@ -75,6 +75,16 @@ export const api = {
     request<{ favorite: Favorite }>('PUT', `/api/favorites/${seg(id)}`, payload),
   deleteFavorite: (id: string) => request<{ ok: boolean }>('DELETE', `/api/favorites/${seg(id)}`),
 
+  // 导出（CSV / Excel）与 CSV 导入
+  exportResult: (payload: { format: 'csv' | 'xlsx'; columns: string[]; rows: unknown[][]; name?: string }) =>
+    requestBlob('/api/export', payload),
+  importCsv: (connId: string, db: string, table: string, payload: { csv: string; hasHeader?: boolean; delimiter?: string; emptyAsNull?: boolean }) =>
+    request<{ inserted: number; rows: number; columns: string[] }>(
+      'POST',
+      `/api/connections/${seg(connId)}/databases/${seg(db)}/tables/${seg(table)}/rows/import`,
+      payload,
+    ),
+
   // 本地 SQL 文件（保存到指定目录 / 打开 / 执行已保存文件）
   listSqlFiles: (dir?: string) => request<SqlDirListing>('GET', `/api/files${dir ? `?dir=${seg(dir)}` : ''}`),
   saveSqlFile: (payload: { dir: string; name: string; content: string; overwrite?: boolean }) =>

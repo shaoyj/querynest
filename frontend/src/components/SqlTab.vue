@@ -93,8 +93,13 @@
                 <span v-if="activeResult.truncated" class="tag warning">结果已截断（上限 {{ maxRows }} 行）</span>
               </span>
               <span class="spacer"></span>
-              <button class="btn sm" @click="copyResult"><el-icon><DocumentCopy /></el-icon>复制结果</button>
-              <button class="btn sm" @click="exportResultCsv"><el-icon><Download /></el-icon>导出 CSV</button>
+              <button class="btn sm" title="按页面显示内容复制（制表符分隔，可直接粘贴到文本/表格）" @click="copyResult"><el-icon><DocumentCopy /></el-icon>复制结果</button>
+              <button class="btn sm" :disabled="!!exportingFormat" @click="exportResult('csv')">
+                <el-icon><Download /></el-icon>{{ exportingFormat === 'csv' ? '导出中…' : '导出 CSV' }}
+              </button>
+              <button class="btn sm" :disabled="!!exportingFormat" @click="exportResult('xlsx')">
+                <el-icon><Download /></el-icon>{{ exportingFormat === 'xlsx' ? '导出中…' : '导出 Excel' }}
+              </button>
             </div>
             <div class="result-grid">
               <DataGrid :columns="resultCols" :rows="activeResult.rows || []" />
@@ -337,7 +342,7 @@ import { ApiError, errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import MonacoEditor from './MonacoEditor.vue'
 import DataGrid, { type GridColumn } from './DataGrid.vue'
-import { downloadText, formatBytes, formatDuration, formatTime, toCSV, toTSV, truncate } from '@/utils/format'
+import { copyText, downloadBlob, formatBytes, formatDuration, formatTime, toDisplayTSV, truncate } from '@/utils/format'
 import { getPref, setPref } from '@/utils/prefs'
 import type { ExecResult, Favorite, HistoryItem, SqlDirListing, SqlFileEntry, Tab } from '@/types'
 
@@ -521,43 +526,34 @@ if (store.state.sqlInject.tabKey === props.tab.key) {
   sql.value = store.state.sqlInject.sql
 }
 
+// 所见即所得复制：使用与表格渲染相同的 cellDisplay 文本，粘贴到纯文本后与页面显示一致
 async function copyResult() {
   const r = activeResult.value
   if (!r || r.kind !== 'rows' || !r.columns) return
-  const text = toTSV(r.columns.map((c) => c.name), r.rows || [])
-  if (await copyTextSafe(text)) ElMessage.success(`已复制 ${r.rowCount} 行结果（制表符分隔）`)
+  const text = toDisplayTSV(r.columns.map((c) => c.name), r.rows || [])
+  if (await copyText(text)) ElMessage.success(`已复制 ${r.rows?.length || 0} 行结果（制表符分隔，与页面显示一致）`)
+  else ElMessage.error('复制失败，请检查浏览器剪贴板权限')
 }
 
-async function copyTextSafe(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    /* fallthrough */
-  }
-  try {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand('copy')
-    ta.remove()
-    return ok
-  } catch {
-    return false
-  }
-}
+const exportingFormat = ref<'' | 'csv' | 'xlsx'>('')
 
-function exportResultCsv() {
+async function exportResult(format: 'csv' | 'xlsx') {
   const r = activeResult.value
-  if (!r || r.kind !== 'rows' || !r.columns) return
-  const csv = toCSV(r.columns.map((c) => c.name), r.rows || [])
-  downloadText(`query_result_${Date.now()}.csv`, csv, 'text/csv;charset=utf-8')
-  ElMessage.success('CSV 已导出')
+  if (!r || r.kind !== 'rows' || !r.columns || exportingFormat.value) return
+  exportingFormat.value = format
+  try {
+    const { blob, filename } = await api.exportResult({
+      format,
+      columns: r.columns.map((c) => c.name),
+      rows: (r.rows || []) as unknown[][],
+    })
+    downloadBlob(filename, blob)
+    ElMessage.success(`${format === 'xlsx' ? 'Excel' : 'CSV'} 已导出（${r.rows?.length || 0} 行）`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    exportingFormat.value = ''
+  }
 }
 
 // ---------- 本地 SQL 文件：保存 / 打开 / 直接执行 ----------

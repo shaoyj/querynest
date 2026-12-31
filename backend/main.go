@@ -21,6 +21,7 @@ import (
 
 	"querynest/internal/api"
 	"querynest/internal/config"
+	"querynest/internal/mcp"
 	"querynest/internal/secret"
 	"querynest/internal/web"
 )
@@ -33,6 +34,12 @@ func main() {
 	noBrowser := flag.Bool("no-browser", false, "启动后不自动打开浏览器")
 	dataDir := flag.String("data-dir", "", "配置与密钥存放目录（默认使用系统用户配置目录）")
 	flag.Parse()
+
+	// 子命令：querynest mcp —— 以 stdio 方式提供本地 MCP 服务，转发到运行中的 QueryNest。
+	if flag.Arg(0) == "mcp" {
+		runMCPBridge(*dataDir)
+		return
+	}
 
 	dir := *dataDir
 	if dir == "" {
@@ -86,6 +93,16 @@ func main() {
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	if err := mcp.WriteRuntime(dir, mcp.RuntimeInfo{
+		URL:     "http://" + listenAddr,
+		Token:   token,
+		PID:     os.Getpid(),
+		Version: version,
+	}); err != nil {
+		log.Printf("写入 MCP 运行时信息失败: %v", err)
+	} else {
+		defer mcp.RemoveRuntime(dir, os.Getpid())
+	}
 
 	fmt.Printf("QueryNest v%s 已启动\n", version)
 	fmt.Printf("本地地址: %s\n", url)
@@ -95,6 +112,7 @@ func main() {
 	} else {
 		fmt.Println("密码存储: 本地加密文件（AES-256-GCM）")
 	}
+	fmt.Println("AI 集成: 在 MCP 客户端中配置命令 `querynest mcp`（stdio），详见 docs/mcp.md")
 	fmt.Println("按 Ctrl+C 退出")
 	if !*noBrowser {
 		go openBrowser(url)
@@ -119,6 +137,34 @@ func main() {
 	_ = httpServer.Shutdown(ctx)
 	srv.Close()
 	fmt.Println("已释放连接并退出")
+}
+
+// runMCPBridge 作为 stdio MCP 服务运行：从运行时文件（或环境变量）读取本地服务地址与令牌。
+func runMCPBridge(dir string) {
+	if dir == "" {
+		d, err := mcp.DefaultDataDir()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "无法确定配置目录:", err)
+			os.Exit(1)
+		}
+		dir = d
+	}
+	baseURL := os.Getenv("QUERYNEST_URL")
+	token := os.Getenv("QUERYNEST_TOKEN")
+	if baseURL == "" || token == "" {
+		info, err := mcp.ReadRuntime(dir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "未发现运行中的 QueryNest（%v）。请先启动 QueryNest（同一数据目录），或设置 QUERYNEST_URL 与 QUERYNEST_TOKEN。\n", err)
+			os.Exit(1)
+		}
+		baseURL, token = info.URL, info.Token
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := mcp.Bridge(ctx, baseURL, token, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "MCP 桥接异常退出:", err)
+		os.Exit(1)
+	}
 }
 
 func randomToken() string {
