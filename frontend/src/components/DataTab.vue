@@ -148,6 +148,8 @@
         :index-offset="(page - 1) * pageSize"
         :sort-key="sort?.column || ''"
         :sort-desc="!!sort?.desc"
+        resizable
+        :storage-key="`querynest.gridcols.${tab.connId}:${tab.db}:${tab.table || ''}`"
         @header-click="onHeaderClick"
         @cell-dblclick="onCellDblclick"
         @copied="onCopied"

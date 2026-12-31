@@ -18,12 +18,21 @@
           :key="col.key"
           class="dg-hcell"
           :class="[col.align ? 'align-' + col.align : '', { sortable, sorted: sortKey === col.key }]"
-          :style="{ width: colWidths[ci] + 'px' }"
+          :style="{ width: effWidths[ci] + 'px' }"
           :title="sortable ? `点击按 ${col.label} 排序` : col.label"
           @click="sortable && emit('header-click', ci)"
         >
           <span class="h-label">{{ col.label }}</span>
           <span v-if="sortable" class="sort-ind">{{ sortKey === col.key ? (sortDesc ? '▼' : '▲') : '' }}</span>
+          <span
+            v-if="resizable"
+            class="dg-resizer"
+            :class="{ active: dragCol === ci }"
+            title="拖动调整列宽，双击恢复自适应"
+            @mousedown.stop.prevent="startResize($event, ci)"
+            @click.stop
+            @dblclick.stop="resetWidth(col.key)"
+          ></span>
         </div>
       </div>
       <div class="dg-body" :style="{ height: rows.length * rowHeight + 'px' }">
@@ -56,7 +65,7 @@
                 'align-right': columns[ci].align === 'right',
                 'align-center': columns[ci].align === 'center',
               }"
-              :style="{ width: colWidths[ci] + 'px' }"
+              :style="{ width: effWidths[ci] + 'px' }"
               :title="cell.title"
               @click="setActive(vr.r, ci)"
               @dblclick.stop="emit('cell-dblclick', vr.r, ci)"
@@ -75,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { cellDisplay, cellText, copyText } from '@/utils/format'
 
 export interface GridColumn {
@@ -101,10 +110,13 @@ const props = withDefaults(
     sortable?: boolean
     sortKey?: string
     sortDesc?: boolean
+    resizable?: boolean
+    storageKey?: string
   }>(),
   {
     rowHeight: 30, headerHeight: 32, selectable: false, showIndex: true, indexOffset: 0,
     selected: () => [], activeCell: null, sortable: false, sortKey: '', sortDesc: false,
+    resizable: false, storageKey: '',
   },
 )
 
@@ -118,11 +130,18 @@ const emit = defineEmits<{
 }>()
 
 const SEL_W = 36
+const indexW = 54
+const MIN_COL_W = 56
+const MAX_COL_W = 420
+const MAX_RESIZE_W = 1200
 const viewport = ref<HTMLElement>()
 const scrollTop = ref(0)
 const viewportH = ref(400)
+const viewportW = ref(0)
 const headerH = computed(() => props.headerHeight)
-const indexW = 54
+const dragCol = ref(-1)
+// 用户手动拖动的列宽，按列 key 记录；未记录的列继续按内容自适应
+const overrides = reactive<Record<string, number>>({})
 
 let ro: ResizeObserver | null = null
 let rafId = 0
@@ -133,21 +152,55 @@ function charWidth(label: string): number {
   return w
 }
 
-const colWidths = computed(() =>
-  props.columns.map((c) => {
+function valueWidth(v: unknown): number {
+  if (v === null || v === undefined) return 28
+  if (typeof v === 'object') return 140
+  const s = String(v)
+  // 只估算前 64 个字符，超长文本按上限截断，避免大字段拖慢渲染
+  return s.length > 64 ? charWidth(s.slice(0, 64)) + 14 : charWidth(s)
+}
+
+// 按表头与当前页数据估算自然列宽
+const autoWidths = computed(() =>
+  props.columns.map((c, ci) => {
     if (c.width) return c.width
-    const base = charWidth(c.label) + 34
-    const min = c.kind === 'number' ? 96 : 110
-    return Math.min(340, Math.max(min, base))
+    const head = charWidth(c.label) + 20 + (props.sortable ? 14 : 0)
+    let body = 0
+    const limit = Math.min(props.rows.length, 200)
+    for (let r = 0; r < limit; r++) {
+      const row = props.rows[r]
+      if (!row) continue
+      body = Math.max(body, valueWidth(valueAt(row, c, ci)))
+    }
+    const min = c.kind === 'number' ? 84 : 96
+    return Math.min(MAX_COL_W, Math.max(min, head, body + 20))
   }),
 )
+
+// 容器有剩余宽度时，按自然宽度比例分摊给未手动调整的列，让表格铺满容器
+const effWidths = computed(() => {
+  const base = props.columns.map((c, ci) => overrides[c.key] ?? autoWidths.value[ci])
+  const sum = base.reduce((a, b) => a + b, 0)
+  const avail = viewportW.value - (props.selectable ? SEL_W : 0) - (props.showIndex ? indexW : 0)
+  if (avail > sum && sum > 0) {
+    const free = props.columns.map((c, i) => (c.width || overrides[c.key] !== undefined ? -1 : i)).filter((i) => i >= 0)
+    if (free.length) {
+      const extra = avail - sum
+      const pool = free.reduce((a, i) => a + base[i], 0) || 1
+      for (const i of free) base[i] += Math.floor((extra * base[i]) / pool)
+      const rest = avail - base.reduce((a, b) => a + b, 0)
+      if (rest > 0) base[free[free.length - 1]] += rest
+    }
+  }
+  return base.map((w) => Math.round(w))
+})
 
 const totalWidth = computed(() => {
   let w = 0
   if (props.selectable) w += SEL_W
   if (props.showIndex) w += indexW
-  for (const x of colWidths.value) w += x
-  return w + 2
+  for (const x of effWidths.value) w += x
+  return Math.max(w, viewportW.value)
 })
 
 const buffer = 8
@@ -228,9 +281,78 @@ function onKeydown(e: KeyboardEvent) {
 function onResize() {
   if (viewport.value) {
     viewportH.value = viewport.value.clientHeight
+    viewportW.value = viewport.value.clientWidth
     scrollTop.value = viewport.value.scrollTop
   }
 }
+
+function loadOverrides(key: string) {
+  for (const k of Object.keys(overrides)) delete overrides[k]
+  if (!key) return
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return
+    const obj = JSON.parse(raw) as Record<string, unknown>
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) overrides[k] = v
+    }
+  } catch {
+    /* ignore broken persisted widths */
+  }
+}
+
+function saveOverrides() {
+  if (!props.storageKey) return
+  try {
+    if (Object.keys(overrides).length) localStorage.setItem(props.storageKey, JSON.stringify(overrides))
+    else localStorage.removeItem(props.storageKey)
+  } catch {
+    /* ignore quota / privacy mode */
+  }
+}
+
+function startResize(e: MouseEvent, ci: number) {
+  const col = props.columns[ci]
+  if (!col) return
+  const startX = e.clientX
+  const startW = effWidths.value[ci] ?? 100
+  dragCol.value = ci
+  const onMove = (ev: MouseEvent) => {
+    const w = Math.max(MIN_COL_W, Math.min(MAX_RESIZE_W, startW + ev.clientX - startX))
+    overrides[col.key] = Math.round(w)
+  }
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+    dragCol.value = -1
+    saveOverrides()
+    // 拖动结束松手落在表头上时，屏蔽紧随其后的 click，避免误触发排序
+    const blockClick = (ev: MouseEvent) => {
+      ev.stopPropagation()
+      ev.preventDefault()
+    }
+    window.addEventListener('click', blockClick, true)
+    setTimeout(() => window.removeEventListener('click', blockClick, true), 0)
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+}
+
+function resetWidth(key: string) {
+  if (overrides[key] === undefined) return
+  delete overrides[key]
+  saveOverrides()
+}
+
+watch(
+  () => props.storageKey,
+  (k) => loadOverrides(k || ''),
+  { immediate: true },
+)
 
 watch(
   () => props.rows,
@@ -291,6 +413,7 @@ defineExpose({ scrollToTop })
   font-size: 12px;
 }
 .dg-hcell {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -322,6 +445,29 @@ defineExpose({ scrollToTop })
   font-size: 9px;
   margin-left: 4px;
   opacity: 0.9;
+}
+.dg-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.dg-resizer::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  right: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.dg-resizer:hover::after,
+.dg-resizer.active::after {
+  background: var(--accent);
 }
 .dg-hcell.dg-sel,
 .dg-hcell.dg-idx,
