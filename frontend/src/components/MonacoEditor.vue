@@ -5,8 +5,10 @@ type SuggestCtx = { tables: () => SuggestTable[] }
 const modelSuggestCtx = new WeakMap<object, SuggestCtx>()
 let completionProviderReady = false
 
-// 模糊匹配：输入字符按顺序出现在表名中即可；分数越小越靠前
-function fuzzyScore(q: string, name: string): number {
+// 匹配等级：0 完全相等 / 1 最左前缀 / 2 分隔符后命中 / 3 子序列模糊
+type TableMatch = { t: SuggestTable; tier: number; score: number }
+
+function subsequenceScore(q: string, name: string): number {
   let qi = 0
   let first = -1
   let last = -1
@@ -18,27 +20,35 @@ function fuzzyScore(q: string, name: string): number {
     }
   }
   if (qi < q.length) return -1
+  // 首次命中越靠左、跨度越短、表名越短越靠前
   return first * 1000 + (last - first) * 10 + name.length
 }
 
-// 表名联想：左匹配优先，其次模糊匹配，合并后取前 10 条
+function matchTable(q: string, name: string): Omit<TableMatch, 't'> | null {
+  if (name === q) return { tier: 0, score: 0 }
+  if (name.startsWith(q)) return { tier: 1, score: 0 }
+  const at = name.indexOf(q)
+  if (at > 0 && /[^a-z0-9]/.test(name[at - 1])) return { tier: 2, score: at * 1000 + name.length }
+  const score = subsequenceScore(q, name)
+  return score >= 0 ? { tier: 3, score } : null
+}
+
+// 表名联想：最左匹配优先（完全相等 → 前缀 → 分隔符边界 → 子序列模糊），合并后取前 10 条
 function matchTableNames(tables: SuggestTable[], input: string): SuggestTable[] {
   const q = input.trim().toLowerCase()
   if (!q) return []
-  const prefix: SuggestTable[] = []
-  const fuzzy: { t: SuggestTable; score: number }[] = []
+  const matched: TableMatch[] = []
   for (const t of tables) {
-    const name = t.name.toLowerCase()
-    if (name.startsWith(q)) {
-      prefix.push(t)
-      continue
-    }
-    const score = fuzzyScore(q, name)
-    if (score >= 0) fuzzy.push({ t, score })
+    const r = matchTable(q, t.name.toLowerCase())
+    if (r) matched.push({ t, ...r })
   }
-  prefix.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
-  fuzzy.sort((a, b) => a.score - b.score || a.t.name.localeCompare(b.t.name))
-  return [...prefix, ...fuzzy.map((x) => x.t)].slice(0, 10)
+  matched.sort(
+    (a, b) =>
+      a.tier - b.tier ||
+      a.score - b.score ||
+      a.t.name.localeCompare(b.t.name, undefined, { numeric: true, sensitivity: 'base' }),
+  )
+  return matched.slice(0, 10).map((x) => x.t)
 }
 </script>
 

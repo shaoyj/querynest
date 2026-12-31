@@ -391,21 +391,23 @@ const dbSel = computed({
   },
 })
 
-// 当前选中库下的表：只缓存当前库，切换库时强制刷新后替换
+// 当前选中库下的表：按库缓存；未加载完时复用侧栏已拉取的对象列表，避免补全短暂空白
 const completionTables = computed(() => {
   const db = dbSel.value
   if (!db) return []
-  const cache = store.state.sqlTables
-  return cache.key === store.objKey(connId.value, db) ? cache.tables : []
+  const key = store.objKey(connId.value, db)
+  const loaded = store.state.sqlTables[key]
+  const loading = !!store.state.sqlTablesLoading[key]
+  if (loaded && (!loading || loaded.length)) return loaded
+  return store.state.objects[key] || []
 })
 
 watch(
   [connId, dbSel],
   ([cid, db]) => {
     if (!cid || !db || store.connEngine(cid) === 'redis') return
-    const cache = store.state.sqlTables
-    // 当前缓存已是本库时直接复用（如再开一个查询标签）；切换数据库时 key 不同，强制刷新
-    if (cache.key === store.objKey(cid, db) && cache.tables.length) return
+    // 当前库已有缓存时直接复用（如再开一个查询标签），未缓存时再拉取
+    if (store.state.sqlTables[store.objKey(cid, db)]?.length) return
     void store.loadSqlTables(cid, db)
   },
   { immediate: true },

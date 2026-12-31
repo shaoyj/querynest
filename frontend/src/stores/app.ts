@@ -12,7 +12,6 @@ export interface ConnStatus {
 
 let sqlSeq = 0
 let tabSeq = 0
-let sqlTablesSeq = 0
 
 export const state = reactive({
   ready: false,
@@ -37,7 +36,8 @@ export const state = reactive({
   tableRev: {} as Record<string, number>,
   redisRev: 0,
   // SQL 编辑器表名联想的单槽缓存：只保留当前选中库的表，切换库时刷新
-  sqlTables: { key: '', loading: false, tables: [] as Table[] },
+  sqlTables: {} as Record<string, Table[]>,
+  sqlTablesLoading: {} as Record<string, boolean>,
   quickSql: { visible: false, seq: 0, template: '', db: '' },
   sqlInject: { tabKey: '', sql: '', seq: 0 },
   connDialog: { visible: false, editing: null as Connection | null },
@@ -310,6 +310,7 @@ export async function loadObjects(db: string, force = false) {
   try {
     const res = await api.listObjects(connId, db)
     state.objects[key] = res.tables
+    state.sqlTables[key] = res.tables
   } catch (e) {
     state.objectsError[key] = errorMessage(e)
   } finally {
@@ -324,6 +325,7 @@ export async function refreshObjects(db: string, connId = state.activeConnId) {
   try {
     const res = await api.listObjects(connId, db)
     state.objects[key] = res.tables
+    state.sqlTables[key] = res.tables
     delete state.objectsError[key]
   } catch (e) {
     state.objectsError[key] = errorMessage(e)
@@ -334,19 +336,15 @@ export async function refreshObjects(db: string, connId = state.activeConnId) {
 
 export async function loadSqlTables(connId: string, db: string) {
   const key = objKey(connId, db)
-  if (state.sqlTables.key === key && state.sqlTables.loading) return
-  const seq = ++sqlTablesSeq
-  state.sqlTables.key = key
-  state.sqlTables.loading = true
-  state.sqlTables.tables = []
+  if (state.sqlTablesLoading[key]) return
+  state.sqlTablesLoading[key] = true
   try {
     const res = await api.listObjects(connId, db)
-    if (seq !== sqlTablesSeq) return
-    state.sqlTables.tables = res.tables
+    state.sqlTables[key] = res.tables
   } catch {
-    if (seq === sqlTablesSeq) state.sqlTables.tables = []
+    // 拉取失败保留已有缓存，下次打开查询页再重试
   } finally {
-    if (seq === sqlTablesSeq) state.sqlTables.loading = false
+    delete state.sqlTablesLoading[key]
   }
 }
 
