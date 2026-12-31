@@ -75,15 +75,19 @@ QueryNest（querynest）是一款开源、本地优先的数据库管理工具 /
 
 ### 使用预编译版本
 
-从 `dist/`（或 Releases）取对应平台文件，直接运行：
+无需安装 Node.js / Go，按你的系统下载单个可执行文件直接运行：
 
-```bash
-./querynest-darwin-arm64          # macOS Apple Silicon
-./querynest-linux-amd64           # Linux
-querynest-windows-amd64.exe       # Windows
-```
+| 平台 | 下载运行包 | 运行方式 |
+| --- | --- | --- |
+| macOS Apple Silicon（M1–M4） | [querynest-darwin-arm64](https://github.com/shaoyj/querynest/releases/latest/download/querynest-darwin-arm64) | `chmod +x querynest-darwin-arm64 && ./querynest-darwin-arm64` |
+| macOS Intel | [querynest-darwin-amd64](https://github.com/shaoyj/querynest/releases/latest/download/querynest-darwin-amd64) | `chmod +x querynest-darwin-amd64 && ./querynest-darwin-amd64` |
+| Windows x64 | [querynest-windows-amd64.exe](https://github.com/shaoyj/querynest/releases/latest/download/querynest-windows-amd64.exe) | 双击运行，或 PowerShell 执行 `.\querynest-windows-amd64.exe` |
+| Linux x64 | [querynest-linux-amd64](https://github.com/shaoyj/querynest/releases/latest/download/querynest-linux-amd64) | `chmod +x querynest-linux-amd64 && ./querynest-linux-amd64` |
+| Linux arm64 | [querynest-linux-arm64](https://github.com/shaoyj/querynest/releases/latest/download/querynest-linux-arm64) | `chmod +x querynest-linux-arm64 && ./querynest-linux-arm64` |
 
-启动后终端会输出本地地址（例如 `http://127.0.0.1:54321/`）并自动打开默认浏览器。无需安装 Node 或 Go。
+> 访问[官网「快速开始」](https://shaoyj.github.io/querynest/#quickstart) 会自动识别当前设备、直接下载对应平台的运行包并给出该平台的运行步骤；其他版本见 [Releases](https://github.com/shaoyj/querynest/releases)。也可以本地构建到 `dist/`（见下方「从源码构建」）。
+
+运行后终端会输出本地地址（例如 `http://127.0.0.1:54321/`）并自动打开默认浏览器，无需安装 Node 或 Go。首次运行若 macOS 提示「无法验证开发者」，请到「系统设置 → 隐私与安全性」点击「仍要打开」（或右键可执行文件选择「打开」）；Windows 若出现 SmartScreen 提示，点击「更多信息 → 仍要运行」。
 
 常用参数：
 

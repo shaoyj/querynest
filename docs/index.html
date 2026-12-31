@@ -139,6 +139,11 @@
     .lead { margin: 0 0 30px; font-size: 16.5px; color: var(--muted); max-width: 540px; }
     .lead b { color: var(--ink-2); font-weight: 650; }
     .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 30px; }
+    .hero-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: -16px 0 22px; font-size: 12.5px; color: var(--muted); }
+    .hero-hint b { color: var(--ink-2); font-weight: 650; }
+    .hero-hint a { color: var(--blue); font-weight: 600; }
+    .hero-hint a:hover { text-decoration: underline; }
+    .hero-hint[hidden] { display: none; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; }
     .chip {
       font-size: 12.5px; color: var(--ink-2); background: rgba(255, 255, 255, 0.75);
@@ -273,14 +278,44 @@
     .engine-note { font-size: 13.5px; color: var(--muted); margin: 0; }
     .engine .code-mini { margin-top: auto; }
 
-    /* 快速开始 */
-    .quick-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 28px; align-items: start; }
-    .steps { display: grid; gap: 14px; }
-    .step { display: flex; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+    /* 快速开始引导 */
+    .qs-panel {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 26px;
+      box-shadow: 0 18px 46px -34px rgba(18, 42, 94, 0.35);
+    }
+    .qs-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px dashed var(--line); }
+    .qs-detect { display: flex; align-items: center; gap: 11px; min-width: 250px; }
+    .qs-detect-ic { flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--blue-soft); color: var(--blue); display: grid; place-items: center; }
+    .qs-detect-ic svg { width: 19px; height: 19px; }
+    .qs-detect strong { display: block; font-size: 13.5px; line-height: 1.35; }
+    .qs-detect small { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+    .qs-plats { display: flex; flex-wrap: wrap; gap: 8px; }
+    .qs-plat {
+      display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+      font-family: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .qs-plat em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+    .qs-plat:hover { border-color: #b9cdf7; color: var(--blue-2); }
+    .qs-plat.on { background: var(--blue-soft); border-color: #bcd2ff; color: var(--blue-2); }
+    .qs-plat.on em { color: var(--blue); }
+    .qs-steps { display: grid; gap: 14px; }
+    .qs-step { background: #fbfcfe; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+    .qs-step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .qs-step-head h4 { margin: 0; font-size: 14.5px; }
     .step-no { flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--blue-soft); color: var(--blue-2); font-weight: 750; font-size: 13px; display: grid; place-items: center; }
-    .step h4 { margin: 0 0 3px; font-size: 14.5px; }
-    .step p { margin: 0; font-size: 13px; color: var(--muted); }
-    .step code { font-family: var(--mono); font-size: 12px; background: #f1f5fb; padding: 1px 5px; border-radius: 4px; color: var(--ink-2); }
+    .qs-file { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); background: #eef3fb; padding: 2px 8px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
+    .qs-step p { margin: 0; font-size: 13px; color: var(--muted); }
+    .qs-dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+    .qs-alt { font-size: 12.5px; font-weight: 600; color: var(--blue); }
+    .qs-alt:hover { text-decoration: underline; }
+    .qs-hint { margin-top: 8px !important; font-size: 12px !important; color: #90a0b8 !important; }
+    .qs-term { margin-top: 12px; }
+    .qs-term .term-body { padding: 14px 18px; font-size: 12.5px; }
+    .qs-note { margin-top: 10px !important; font-size: 12.5px !important; color: var(--muted); }
+    .qs-note b { color: var(--ink-2); font-weight: 600; }
+    .qs-foot { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 12px; color: #90a0b8; }
     .term {
       background: #0d1424; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08);
       box-shadow: 0 24px 60px -30px rgba(8, 15, 30, 0.65);
@@ -305,10 +340,14 @@
     /* 下载 */
     .downloads { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
     .dl {
+      position: relative;
       background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px;
       display: flex; flex-direction: column; gap: 4px; transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
     }
     .dl:hover { transform: translateY(-2px); border-color: #c9d9fb; box-shadow: 0 14px 30px -22px rgba(18, 42, 94, 0.4); }
+    .dl.recommended { border-color: #b9cdf7; background: linear-gradient(180deg, #f3f7ff 0%, #fff 70%); box-shadow: 0 16px 34px -24px rgba(47, 111, 235, 0.55); }
+    .dl-badge { display: none; position: absolute; top: -10px; right: 12px; padding: 2px 9px; border-radius: 999px; background: var(--blue); color: #fff; font-size: 10.5px; font-weight: 650; }
+    .dl.recommended .dl-badge { display: inline-block; }
     .dl .os { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
     .dl .os span { color: var(--blue); font-size: 13px; }
     .dl code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
@@ -349,7 +388,7 @@
       .redis-float { left: 12px; bottom: -46px; }
       .features { grid-template-columns: 1fr 1fr; }
       .card.wide { grid-column: span 2; grid-template-columns: 1fr; }
-      .engines, .quick-grid { grid-template-columns: 1fr; }
+      .engines { grid-template-columns: 1fr; }
       .downloads { grid-template-columns: repeat(3, 1fr); }
       .ai-band { grid-template-columns: 1fr; }
     }
@@ -363,6 +402,11 @@
       .features { grid-template-columns: 1fr; }
       .card.wide { grid-column: span 1; padding: 22px; }
       .downloads { grid-template-columns: 1fr 1fr; }
+      .qs-panel { padding: 18px 16px; }
+      .qs-step { padding: 14px 14px; }
+      .qs-step-head { flex-wrap: wrap; }
+      .qs-file { margin-left: 0; max-width: 100%; }
+      .qs-detect { min-width: 0; }
       .redis-float { position: static; width: auto; transform: none; margin-top: 18px; }
       .app-body { grid-template-columns: 82px minmax(0, 1fr); }
       .ai-band { padding: 26px 22px; }
@@ -404,13 +448,14 @@
           <h1>数据库管理，<br /><span class="grad">一个 Nest 就够了。</span></h1>
           <p class="lead">QueryNest 是本地运行的<strong>开源数据库管理工具</strong>，支持 <b>MySQL / MariaDB / Redis</b>。单个可执行文件内置 Go 服务与 Vue 3 界面，启动后自动打开浏览器，查询、结构与凭据全部留在本机。</p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
-              下载最新版本
+            <a class="btn btn-primary" id="hero-dl" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+              <span id="hero-dl-text">下载最新版本</span>
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0 3.2-3.2M8 10 4.8 6.8M2.5 12.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </a>
             <a class="btn btn-ghost" href="https://github.com/shaoyj/querynest" rel="noopener">查看源码</a>
             <a class="btn btn-ghost" href="https://github.com/shaoyj/querynest/blob/main/docs/usage.md" rel="noopener">使用文档</a>
           </div>
+          <div class="hero-hint" id="hero-hint" hidden></div>
           <div class="chips">
             <span class="chip"><strong>单文件</strong> · 零部署</span>
             <span class="chip"><strong>本地</strong> SQLite 存储</span>
@@ -570,49 +615,82 @@
     <section id="quickstart" class="block wrap">
       <div class="sec-head reveal">
         <p class="sec-kicker">Quick Start</p>
-        <h2>下载即用，不用装环境</h2>
-        <p>可执行文件已内置后端与 Web 界面，支持 macOS、Windows、Linux 共五个平台。运行时只需要本机有浏览器。</p>
+        <h2>三步开始：下载、运行、连接数据库</h2>
+        <p>已根据当前设备自动选中对应平台的运行包。单个可执行文件内置 Go 服务与 Web 界面，无需安装 Node.js、Go 或数据库客户端，运行时只需要本机有浏览器。</p>
       </div>
-      <div class="quick-grid">
-        <div class="steps">
-          <div class="step reveal">
-            <div class="step-no">1</div>
+      <div class="qs-panel reveal">
+        <div class="qs-top">
+          <div class="qs-detect" aria-live="polite">
+            <span class="qs-detect-ic" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            </span>
             <div>
-              <h4>下载对应平台的可执行文件</h4>
-              <p>从 <a href="https://github.com/shaoyj/querynest/releases" rel="noopener" style="color:var(--blue);font-weight:600">Releases</a> 获取，或从源码构建 <code>./scripts/build.sh</code>。</p>
+              <strong id="qs-detect-title">正在识别当前设备…</strong>
+              <small id="qs-detect-sub">将自动为你选中对应平台的运行包</small>
             </div>
           </div>
-          <div class="step reveal">
-            <div class="step-no">2</div>
-            <div>
-              <h4>运行并授权</h4>
-              <p>macOS / Linux 执行 <code>chmod +x querynest-*</code> 后直接运行；Windows 双击 <code>.exe</code>。</p>
-            </div>
-          </div>
-          <div class="step reveal">
-            <div class="step-no">3</div>
-            <div>
-              <h4>在浏览器里开始工作</h4>
-              <p>服务只监听本机地址并自动打开页面。添加 MySQL 或 Redis 数据源，选择权限模式即可开始查询。</p>
-            </div>
+          <div class="qs-plats" role="group" aria-label="选择运行平台">
+            <button type="button" class="qs-plat" data-platform="darwin-arm64" aria-pressed="false">macOS <em>Apple Silicon</em></button>
+            <button type="button" class="qs-plat" data-platform="darwin-amd64" aria-pressed="false">macOS <em>Intel</em></button>
+            <button type="button" class="qs-plat" data-platform="windows-amd64" aria-pressed="false">Windows <em>x64</em></button>
+            <button type="button" class="qs-plat" data-platform="linux-amd64" aria-pressed="false">Linux <em>x64</em></button>
+            <button type="button" class="qs-plat" data-platform="linux-arm64" aria-pressed="false">Linux <em>arm64</em></button>
           </div>
         </div>
-        <div class="term reveal">
-          <div class="term-bar">
-            <i></i><i></i><i></i>
-            <span class="term-title">Terminal</span>
-            <button class="copy-btn" type="button" data-copy="#term-text">复制</button>
+        <div class="qs-steps">
+          <div class="qs-step">
+            <div class="qs-step-head">
+              <span class="step-no">1</span>
+              <h4>下载对应平台的运行包</h4>
+              <code class="qs-file" id="qs-file">querynest-darwin-arm64</code>
+            </div>
+            <p id="qs-dl-desc">已选中 macOS · Apple Silicon，点击下载单个可执行文件。</p>
+            <div class="qs-dl-row">
+              <a class="btn btn-primary" id="qs-dl-btn" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-darwin-arm64" rel="noopener">
+                <span id="qs-dl-text">下载 macOS 版（Apple Silicon）</span>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0 3.2-3.2M8 10 4.8 6.8M2.5 12.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </a>
+              <a class="qs-alt" href="https://github.com/shaoyj/querynest/releases" rel="noopener">查看全部版本</a>
+            </div>
+            <p class="qs-hint">下载直链来自 GitHub Releases；若未开始下载，请查看浏览器下载栏或前往 Releases 页面。</p>
           </div>
-          <div class="term-body" id="term-text">
-            <div><span class="p">$</span>chmod +x querynest-darwin-arm64</div>
-            <div><span class="p">$</span>./querynest-darwin-arm64</div>
-            <div class="dim">&nbsp;</div>
-            <div><span class="ok">QueryNest v0.1.0</span> 已启动</div>
-            <div>本地地址: http://127.0.0.1:51234/</div>
-            <div>配置目录: ~/Library/Application Support/querynest</div>
-            <div>密码存储: 系统凭据库</div>
-            <div class="warm">按 Ctrl+C 退出</div>
+          <div class="qs-step">
+            <div class="qs-step-head">
+              <span class="step-no">2</span>
+              <h4>运行程序</h4>
+            </div>
+            <p id="qs-run-lead">打开「终端」，进入下载目录后执行：</p>
+            <div class="term qs-term">
+              <div class="term-bar">
+                <i></i><i></i><i></i>
+                <span class="term-title">Terminal</span>
+                <button class="copy-btn" type="button" data-copy="#qs-run-code">复制命令</button>
+              </div>
+              <div class="term-body" id="qs-run-code">
+                <div data-cmd="chmod +x querynest-darwin-arm64"><span class="p">$</span>chmod +x querynest-darwin-arm64</div>
+                <div data-cmd="./querynest-darwin-arm64"><span class="p">$</span>./querynest-darwin-arm64</div>
+                <div class="dim">&nbsp;</div>
+                <div><span class="ok">QueryNest v0.1.0</span> 已启动</div>
+                <div>本地地址: http://127.0.0.1:51234/</div>
+                <div>浏览器将自动打开…</div>
+                <div class="warm">按 Ctrl+C 退出</div>
+              </div>
+            </div>
+            <p class="qs-note" id="qs-run-note"><b>首次运行提示：</b>macOS 若提示「无法验证开发者」，请到「系统设置 → 隐私与安全性」点击「仍要打开」，或右键可执行文件选择「打开」。</p>
           </div>
+          <div class="qs-step">
+            <div class="qs-step-head">
+              <span class="step-no">3</span>
+              <h4>在浏览器里连接数据库开始查询</h4>
+            </div>
+            <p>浏览器会自动打开 QueryNest（若未打开，请访问终端打印的本地地址）。点击「新建数据源」→ 选择 MySQL / MariaDB 或 Redis，填写主机、端口与账号密码并选择权限模式 →「保存并连接」→ 点击顶部「新建查询」或左侧「常用语句」即可开始；查询会自动保存到本机 SQLite，并可按文件夹分组。</p>
+          </div>
+        </div>
+        <div class="qs-foot">
+          <span>仅监听本机 127.0.0.1</span>
+          <span>配置与凭据全部保存在本机</span>
+          <span>支持 macOS / Windows / Linux</span>
+          <span>MIT 开源</span>
         </div>
       </div>
     </section>
@@ -621,30 +699,35 @@
       <div class="sec-head reveal">
         <p class="sec-kicker">Download</p>
         <h2>选择你的平台</h2>
-        <p>每个平台均为单个可执行文件，无需 Node.js、Go 或数据库客户端库。</p>
+        <p>每个平台均为单个可执行文件，无需 Node.js、Go 或数据库客户端库；点击卡片可直接下载对应运行包，已自动识别并高亮当前设备。</p>
       </div>
       <div class="downloads">
-        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+        <a class="dl reveal" data-platform="darwin-arm64" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-darwin-arm64" rel="noopener">
+          <span class="dl-badge">当前设备</span>
           <span class="os">macOS Apple Silicon <span>↓</span></span>
           <code>querynest-darwin-arm64</code>
           <small>M1 / M2 / M3 / M4</small>
         </a>
-        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+        <a class="dl reveal" data-platform="darwin-amd64" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-darwin-amd64" rel="noopener">
+          <span class="dl-badge">当前设备</span>
           <span class="os">macOS Intel <span>↓</span></span>
           <code>querynest-darwin-amd64</code>
           <small>x86_64</small>
         </a>
-        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+        <a class="dl reveal" data-platform="windows-amd64" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-windows-amd64.exe" rel="noopener">
+          <span class="dl-badge">当前设备</span>
           <span class="os">Windows x64 <span>↓</span></span>
           <code>querynest-windows-amd64.exe</code>
           <small>Windows 10 / 11</small>
         </a>
-        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+        <a class="dl reveal" data-platform="linux-amd64" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-linux-amd64" rel="noopener">
+          <span class="dl-badge">当前设备</span>
           <span class="os">Linux x64 <span>↓</span></span>
           <code>querynest-linux-amd64</code>
           <small>glibc / musl 通用</small>
         </a>
-        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+        <a class="dl reveal" data-platform="linux-arm64" href="https://github.com/shaoyj/querynest/releases/latest/download/querynest-linux-arm64" rel="noopener">
+          <span class="dl-badge">当前设备</span>
           <span class="os">Linux arm64 <span>↓</span></span>
           <code>querynest-linux-arm64</code>
           <small>ARM64 服务器</small>
@@ -723,16 +806,26 @@
         items.forEach(function (el) { el.classList.add('in'); });
       }
 
+      // 复制命令：优先取 data-cmd（只复制命令本身，不含提示符与运行输出）
       document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        var label = btn.textContent;
         btn.addEventListener('click', function () {
           var el = document.querySelector(btn.getAttribute('data-copy'));
           if (!el) return;
-          var text = Array.prototype.map.call(el.querySelectorAll('div'), function (line) {
-            return line.textContent.replace(/^\$\s?/, '$ ').trim();
-          }).filter(Boolean).join('\n');
+          var cmdEls = el.querySelectorAll('[data-cmd]');
+          var text;
+          if (cmdEls.length) {
+            text = Array.prototype.map.call(cmdEls, function (line) {
+              return line.getAttribute('data-cmd');
+            }).join('\n');
+          } else {
+            text = Array.prototype.map.call(el.querySelectorAll('div'), function (line) {
+              return line.textContent.replace(/^\$\s?/, '$ ').trim();
+            }).filter(Boolean).join('\n');
+          }
           var done = function () {
             btn.textContent = '已复制';
-            setTimeout(function () { btn.textContent = '复制'; }, 1600);
+            setTimeout(function () { btn.textContent = label; }, 1600);
           };
           var fallback = function () {
             var ta = document.createElement('textarea');
@@ -752,6 +845,185 @@
           }
         });
       });
+
+      // ---------- 快速开始引导：识别当前设备 → 直接下载对应运行包 → 显示该平台运行步骤 ----------
+      var RELEASE_PAGE = 'https://github.com/shaoyj/querynest/releases';
+      var RELEASE_LATEST = RELEASE_PAGE + '/latest/download/';
+      var OUTPUT_HTML = [
+        '<div class="dim">&nbsp;</div>',
+        '<div><span class="ok">QueryNest v0.1.0</span> 已启动</div>',
+        '<div>本地地址: http://127.0.0.1:51234/</div>',
+        '<div>浏览器将自动打开…</div>',
+        '<div class="warm">按 Ctrl+C 退出</div>'
+      ].join('');
+      // 平台与文件名和 scripts/build.sh 的产物保持一致（dist/querynest-<os>-<arch>[.exe]）
+      var PLATFORMS = {
+        'darwin-arm64': {
+          short: 'macOS · Apple Silicon',
+          file: 'querynest-darwin-arm64',
+          btn: '下载 macOS 版（Apple Silicon）',
+          lead: '打开「终端」，进入下载目录后执行：',
+          prompt: '$',
+          cmds: ['chmod +x querynest-darwin-arm64', './querynest-darwin-arm64'],
+          note: '<b>首次运行提示：</b>macOS 若提示「无法验证开发者」，请到「系统设置 → 隐私与安全性」点击「仍要打开」，或右键可执行文件选择「打开」。'
+        },
+        'darwin-amd64': {
+          short: 'macOS · Intel',
+          file: 'querynest-darwin-amd64',
+          btn: '下载 macOS 版（Intel）',
+          lead: '打开「终端」，进入下载目录后执行：',
+          prompt: '$',
+          cmds: ['chmod +x querynest-darwin-amd64', './querynest-darwin-amd64'],
+          note: '<b>首次运行提示：</b>macOS 若提示「无法验证开发者」，请到「系统设置 → 隐私与安全性」点击「仍要打开」，或右键可执行文件选择「打开」。'
+        },
+        'windows-amd64': {
+          short: 'Windows · x64',
+          file: 'querynest-windows-amd64.exe',
+          btn: '下载 Windows 版（x64）',
+          lead: '双击 querynest-windows-amd64.exe 即可运行；也可以在 PowerShell 中执行：',
+          prompt: 'PS>',
+          cmds: ['.\\querynest-windows-amd64.exe'],
+          note: '<b>首次运行提示：</b>如出现 SmartScreen 提示，点击「更多信息」→「仍要运行」。'
+        },
+        'linux-amd64': {
+          short: 'Linux · x64',
+          file: 'querynest-linux-amd64',
+          btn: '下载 Linux 版（x64）',
+          lead: '打开终端，进入下载目录后执行：',
+          prompt: '$',
+          cmds: ['chmod +x querynest-linux-amd64', './querynest-linux-amd64'],
+          note: '<b>提示：</b>chmod 为可执行文件补上执行权限，glibc / musl 环境通用；也可把文件移动到 ~/.local/bin 等 PATH 目录随时运行。'
+        },
+        'linux-arm64': {
+          short: 'Linux · arm64',
+          file: 'querynest-linux-arm64',
+          btn: '下载 Linux 版（arm64）',
+          lead: '打开终端，进入下载目录后执行：',
+          prompt: '$',
+          cmds: ['chmod +x querynest-linux-arm64', './querynest-linux-arm64'],
+          note: '<b>提示：</b>chmod 为可执行文件补上执行权限，适用于 ARM64 服务器 / 开发板；也可把文件移动到 ~/.local/bin 等 PATH 目录随时运行。'
+        }
+      };
+
+      function byId(id) { return document.getElementById(id); }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+      }
+
+      // macOS 芯片判断：Safari / Firefox 不提供架构 Client Hints，用 WebGL 渲染器字符串兜底
+      function detectMacArm() {
+        try {
+          var canvas = document.createElement('canvas');
+          var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+          if (!gl) return null;
+          var ext = gl.getExtension('WEBGL_debug_renderer_info');
+          var renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+          if (/apple\s+(m\d|gpu)/i.test(renderer)) return true;
+          if (/intel|amd|radeon|nvidia/i.test(renderer)) return false;
+        } catch (e) {}
+        return null;
+      }
+
+      function detectPlatform() {
+        var ua = (navigator.userAgent || '').toLowerCase();
+        var plat = String((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+        if (/android|iphone|ipad|ipod|mobi/.test(ua) || (/mac/.test(plat) && navigator.maxTouchPoints > 1)) {
+          return { key: '', mobile: true };
+        }
+        if (/windows/.test(plat) || /windows/.test(ua)) return { key: 'windows-amd64' };
+        if (/mac/.test(plat) || /macintosh|mac os x/.test(ua)) {
+          var arm = detectMacArm();
+          if (arm === false) return { key: 'darwin-amd64', macArch: 'intel' };
+          return { key: 'darwin-arm64', macArch: arm === true ? 'arm' : 'unknown' };
+        }
+        if (/linux/.test(plat) || /linux/.test(ua)) {
+          return { key: /aarch64|arm64|armv8/.test(ua + ' ' + plat) ? 'linux-arm64' : 'linux-amd64' };
+        }
+        return { key: '' };
+      }
+
+      function renderDetect(detected) {
+        var title = byId('qs-detect-title');
+        var sub = byId('qs-detect-sub');
+        if (!title || !sub) return;
+        if (detected.mobile) {
+          title.textContent = '未识别到桌面平台';
+          sub.textContent = '请在右侧选择你的电脑系统，下载后在电脑上运行。';
+        } else if (!detected.key) {
+          title.textContent = '请选择你的平台';
+          sub.textContent = '未自动识别到当前设备，请在右侧选择对应平台。';
+        } else if (detected.macArch === 'unknown') {
+          title.textContent = '已识别当前设备：macOS';
+          sub.textContent = '已默认选中 Apple Silicon 版本；如为 Intel 芯片请在右侧切换。';
+        } else {
+          title.textContent = '已识别当前设备：' + PLATFORMS[detected.key].short;
+          sub.textContent = '已自动选中对应平台，按下方步骤下载并运行即可。';
+        }
+      }
+
+      function renderPlatform(selectedKey, detectedKey) {
+        var p = PLATFORMS[selectedKey] || PLATFORMS['darwin-arm64'];
+        document.querySelectorAll('.qs-plat').forEach(function (btn) {
+          var on = btn.getAttribute('data-platform') === selectedKey;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        byId('qs-file').textContent = p.file;
+        byId('qs-dl-desc').textContent = '已选中 ' + p.short + '，点击下载单个可执行文件；如不是你的设备，可在上方切换平台。';
+        byId('qs-dl-text').textContent = p.btn;
+        byId('qs-dl-btn').setAttribute('href', RELEASE_LATEST + p.file);
+        byId('qs-run-lead').textContent = p.lead;
+        byId('qs-run-note').innerHTML = p.note;
+        byId('qs-run-code').innerHTML = p.cmds.map(function (cmd) {
+          return '<div data-cmd="' + escapeHtml(cmd) + '"><span class="p">' + escapeHtml(p.prompt) + '</span>' + escapeHtml(cmd) + '</div>';
+        }).join('') + OUTPUT_HTML;
+
+        // 顶部主按钮、提示与下方下载卡片同步到已识别设备（未识别时保持默认 Releases 入口）
+        if (detectedKey) {
+          var dp = PLATFORMS[detectedKey];
+          byId('hero-dl-text').textContent = dp.btn;
+          byId('hero-dl').setAttribute('href', RELEASE_LATEST + dp.file);
+          var heroHint = byId('hero-hint');
+          heroHint.innerHTML = '已识别当前设备：<b>' + escapeHtml(dp.short) + '</b> · <a href="#quickstart">查看下载与运行步骤</a>';
+          heroHint.hidden = false;
+        }
+        document.querySelectorAll('.dl[data-platform]').forEach(function (card) {
+          card.classList.toggle('recommended', !!detectedKey && card.getAttribute('data-platform') === detectedKey);
+        });
+      }
+
+      if (document.querySelector('.qs-panel')) {
+        var detected = detectPlatform();
+        var detectedKey = detected.key;
+        var selected = detectedKey || 'darwin-arm64';
+        var manualPicked = false;
+        renderDetect(detected);
+        renderPlatform(selected, detectedKey);
+        document.querySelectorAll('.qs-plat').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            manualPicked = true;
+            selected = btn.getAttribute('data-platform');
+            renderPlatform(selected, detectedKey);
+          });
+        });
+        // Chromium 系浏览器可用高熵 Client Hints 拿到准确 CPU 架构，修正 WebGL 无法判断时的 macOS 默认值
+        if (detected.macArch === 'unknown' && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+          navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (hints) {
+            var arch = String((hints && hints.architecture) || '').toLowerCase();
+            if (!arch) return;
+            var arm = /arm/.test(arch);
+            detected.macArch = arm ? 'arm' : 'intel';
+            detectedKey = arm ? 'darwin-arm64' : 'darwin-amd64';
+            detected.key = detectedKey;
+            if (!manualPicked && (selected === 'darwin-arm64' || selected === 'darwin-amd64')) selected = detectedKey;
+            renderDetect(detected);
+            renderPlatform(selected, detectedKey);
+          }).catch(function () {});
+        }
+      }
     })();
   </script>
 </body>

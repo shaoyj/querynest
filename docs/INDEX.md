@@ -20,3 +20,4 @@
 | [../scripts/build.sh](../scripts/build.sh) | 一键构建（前端 + 跨平台 Go 可执行文件） |
 | [../scripts/dev.sh](../scripts/dev.sh) | 本地开发环境 |
 | [../scripts/e2e.py](../scripts/e2e.py) | 真实 MySQL / MariaDB 端到端回归脚本 |
+| [../.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub Actions 发布流程：推送 `v*` 标签或手动触发，构建五平台运行包并发布到 Releases（官网与 README 下载直链依赖其资产命名） |

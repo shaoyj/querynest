@@ -1,6 +1,6 @@
 # 基本使用教程
 
-> 初次了解 QueryNest，可先访问官网 <https://shaoyj.github.io/querynest/> 查看功能概览与下载方式；本文档介绍安装后的具体操作。
+> 初次了解 QueryNest，可先访问官网 <https://shaoyj.github.io/querynest/> 查看功能概览；[官网「快速开始」](https://shaoyj.github.io/querynest/#quickstart) 会自动识别当前设备并直接下载对应平台的运行包、给出运行命令（也可在 [Releases](https://github.com/shaoyj/querynest/releases) 手动选择 macOS / Windows / Linux 版本），运行后会自动打开浏览器。本文档介绍安装后的具体操作。
 
 ## 1. 启动与界面
 
