@@ -45,9 +45,19 @@ jobs:
           echo "tag=v${raw#v}" >> "$GITHUB_OUTPUT"
 
       - name: 构建前端与五平台可执行文件
-        run: ./scripts/build.sh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          node -v
+          pnpm -v
+          go version
+          set -o pipefail
+          if ! ./scripts/build.sh 2>&1 | tee build.log; then
+            tail -n 25 build.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: 发布 GitHub Release
         env:
