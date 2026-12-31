@@ -25,12 +25,14 @@ type Sort struct {
 
 // RowsQuery 是表数据分页查询参数。
 type RowsQuery struct {
-	Filters  []Filter `json:"filters"`
-	Search   string   `json:"search"`
-	Sort     []Sort   `json:"sort"`
-	Page     int      `json:"page"`
-	PageSize int      `json:"pageSize"`
-	Count    *bool    `json:"count"`
+	Filters []Filter `json:"filters"`
+	// FilterLogic 是多个筛选条件之间的组合方式：空或 and 为全部满足，or 为任一满足。
+	FilterLogic string `json:"filterLogic,omitempty"`
+	Search      string `json:"search"`
+	Sort        []Sort `json:"sort"`
+	Page        int    `json:"page"`
+	PageSize    int    `json:"pageSize"`
+	Count       *bool  `json:"count"`
 }
 
 type RowsResult struct {
@@ -117,7 +119,11 @@ func loadTableInfo(ctx context.Context, db *sql.DB, schema, table string) (*tabl
 
 // whereBuilder 根据筛选条件和搜索词构建参数化 WHERE 子句。
 func whereBuilder(ti *tableInfo, req RowsQuery) (string, []any, error) {
-	var conds []string
+	logic := strings.ToLower(strings.TrimSpace(req.FilterLogic))
+	if logic != "" && logic != "and" && logic != "or" {
+		return "", nil, fmt.Errorf("不支持的筛选组合方式: %s", req.FilterLogic)
+	}
+	var filterConds []string
 	var args []any
 	for _, f := range req.Filters {
 		col := ti.find(f.Column)
@@ -128,30 +134,38 @@ func whereBuilder(ti *tableInfo, req RowsQuery) (string, []any, error) {
 		op := strings.ToLower(strings.TrimSpace(f.Op))
 		switch op {
 		case "=", "!=", ">", ">=", "<", "<=":
-			conds = append(conds, id+" "+op+" ?")
+			filterConds = append(filterConds, id+" "+op+" ?")
 			args = append(args, f.Value)
 		case "like", "not like":
-			conds = append(conds, id+" "+strings.ToUpper(op)+" ?")
+			filterConds = append(filterConds, id+" "+strings.ToUpper(op)+" ?")
 			args = append(args, "%"+escapeLike(f.Value)+"%")
 		case "is null":
-			conds = append(conds, id+" IS NULL")
+			filterConds = append(filterConds, id+" IS NULL")
 		case "is not null":
-			conds = append(conds, id+" IS NOT NULL")
+			filterConds = append(filterConds, id+" IS NOT NULL")
 		case "in", "not in":
 			parts := splitList(f.Value)
 			if len(parts) == 0 {
 				return "", nil, errors.New("IN 条件至少需要一个值")
 			}
 			ph := strings.TrimSuffix(strings.Repeat("?,", len(parts)), ",")
-			conds = append(conds, id+" "+strings.ToUpper(op)+" ("+ph+")")
+			filterConds = append(filterConds, id+" "+strings.ToUpper(op)+" ("+ph+")")
 			for _, p := range parts {
 				args = append(args, p)
 			}
 		case "between":
-			conds = append(conds, id+" BETWEEN ? AND ?")
+			filterConds = append(filterConds, id+" BETWEEN ? AND ?")
 			args = append(args, f.Value, f.Value2)
 		default:
 			return "", nil, fmt.Errorf("不支持的筛选操作符: %s", f.Op)
+		}
+	}
+	var conds []string
+	if len(filterConds) > 0 {
+		if logic == "or" {
+			conds = append(conds, "("+strings.Join(filterConds, " OR ")+")")
+		} else {
+			conds = append(conds, filterConds...)
 		}
 	}
 	if s := strings.TrimSpace(req.Search); s != "" {

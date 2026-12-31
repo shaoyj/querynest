@@ -104,7 +104,7 @@ AI 客户端 ──stdio JSON-RPC──▶ querynest mcp（桥接子进程）
 
 | 工具 | 对应接口 | 说明 |
 | --- | --- | --- |
-| `query_rows` | `POST .../tables/{table}/rows/query` | 分页查询，`filters` / `search` / `sort`，单页最多 500 行 |
+| `query_rows` | `POST .../tables/{table}/rows/query` | 分页查询，`filters` / `filterLogic`（`and` 默认 / `or`）/ `search` / `sort`，单页最多 500 行 |
 | `insert_row` | `POST .../tables/{table}/rows` | 插入一行（normal+），`values` 为字段 → `{set, null?, value?}` |
 | `update_row` | `PUT .../tables/{table}/rows` | 更新一行（normal+），`old` 定位 + `changes` 修改 |
 | `delete_rows` | `DELETE .../tables/{table}/rows` | 删除一至多行（normal+，最多 1000 行，事务回滚） |

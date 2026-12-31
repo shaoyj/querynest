@@ -205,6 +205,7 @@ export interface Sort {
 
 export interface RowsQuery {
   filters?: Filter[]
+  filterLogic?: 'and' | 'or'
   search?: string
   sort?: Sort[]
   page?: number

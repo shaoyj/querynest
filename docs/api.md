@@ -112,12 +112,12 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/query` | 分页查询：`{ filters?, search?, sort?: [{column,desc}], page?, pageSize? }`；默认 100 行，上限 500 行；返回 `{ columns, rows, total }` |
+| POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/query` | 分页查询：`{ filters?, filterLogic?: "and" \| "or", search?, sort?: [{column,desc}], page?, pageSize? }`；`filterLogic` 默认 `and`（全部满足），`or` 时筛选条件任一满足并与 `search` 取交集；默认 100 行，上限 500 行；返回 `{ columns, rows, total }` |
 | POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows` | 新增记录（normal+）：`{ values: { col: CellInput } }` |
 | PUT | `/api/connections/{id}/databases/{db}/tables/{table}/rows` | 更新记录（normal+）：`{ old, changes }`，按主键或整行唯一匹配，影响行数不为 1 则回滚报错 |
 | DELETE | `/api/connections/{id}/databases/{db}/tables/{table}/rows` | 批量删除（normal+）：`{ rows: [...] }`，最多 1000 行，事务内逐条执行 |
 | POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/duplicate` | 复制记录（排除自增主键与生成列） |
-| POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/export` | 按当前筛选 / 排序导出 CSV（流式，UTF-8 BOM，最多 50 万行） |
+| POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/export` | 按当前筛选（含 `filterLogic`）/ 排序导出 CSV（流式，UTF-8 BOM，最多 50 万行） |
 | POST | `/api/connections/{id}/databases/{db}/tables/{table}/rows/import` | CSV 导入（normal+）：`{ csv?, path?, hasHeader?(默认 true), delimiter?(默认 ","), emptyAsNull?(默认 true) }`；`csv` 与 `path` 二选一（`path` 为 UTF-8 本地 CSV 文件，≤32MB）；默认首行按列名映射字段、空字段写 NULL，最多 5 万行，单事务批量写入（失败整体回滚，报错含记录序号）；返回 `{ inserted, rows, columns }` |
 
 `CellInput`：`{ "set": true, "value": "..." }` 或 `{ "set": false }` 表示 NULL。二进制值在响应中为 `{"$binary":"0x..","$size":N,"$truncated":true}`。

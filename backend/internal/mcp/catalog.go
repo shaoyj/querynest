@@ -71,12 +71,13 @@ func sortSchema() map[string]any {
 
 func rowsQueryProps() map[string]any {
 	return map[string]any{
-		"filters":  Array(filterSchema(), "筛选条件（多个条件之间为 AND）"),
-		"search":   Str("在字符字段中模糊搜索"),
-		"sort":     Array(sortSchema(), "排序规则"),
-		"page":     Int("页码（从 1 开始，默认 1）"),
-		"pageSize": Int("每页行数（1-500，默认 100）"),
-		"count":    Bool("是否统计总行数（默认 true）"),
+		"filters":     Array(filterSchema(), "筛选条件（多个条件之间默认 AND，可用 filterLogic 改为 OR）"),
+		"filterLogic": Enum("多个筛选条件的组合方式：and 全部满足（默认），or 任一满足", "and", "or"),
+		"search":      Str("在字符字段中模糊搜索"),
+		"sort":        Array(sortSchema(), "排序规则"),
+		"page":        Int("页码（从 1 开始，默认 1）"),
+		"pageSize":    Int("每页行数（1-500，默认 100）"),
+		"count":       Bool("是否统计总行数（默认 true）"),
 	}
 }
 

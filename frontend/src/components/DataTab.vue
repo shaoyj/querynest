@@ -59,46 +59,14 @@
             />
             <button v-if="searchInput" class="clear-btn" title="清除搜索" @click="clearSearch">×</button>
           </div>
-          <el-popover v-model:visible="filterPop" placement="bottom-end" :width="500" trigger="click" @show="syncDraftFilters">
-            <template #reference>
-              <button class="btn sm" :class="{ 'has-filter': filters.length }" title="按字段添加筛选条件">
-                <el-icon><Filter /></el-icon>筛选{{ filters.length ? ` (${filters.length})` : '' }}
-              </button>
-            </template>
-            <div class="filter-panel">
-              <div v-if="!draftFilters.length" class="filter-empty">还没有筛选条件，点击下方「添加条件」。</div>
-              <div v-for="(f, i) in draftFilters" :key="i" class="f-row">
-                <el-select v-model="f.column" size="small" filterable placeholder="字段" style="width: 128px">
-                  <el-option v-for="c in filterColumns" :key="c.name" :label="c.name" :value="c.name" />
-                </el-select>
-                <el-select v-model="f.op" size="small" style="width: 112px">
-                  <el-option v-for="o in OPS" :key="o.value" :label="o.label" :value="o.value" />
-                </el-select>
-                <template v-if="f.op !== 'is null' && f.op !== 'is not null'">
-                  <el-input v-model="f.value" size="small" placeholder="值" style="width: 98px" @keyup.enter="applyFilters" />
-                  <el-input
-                    v-if="f.op === 'between'"
-                    v-model="f.value2"
-                    size="small"
-                    placeholder="上限"
-                    style="width: 70px"
-                    @keyup.enter="applyFilters"
-                  />
-                </template>
-                <span class="spacer"></span>
-                <button class="icon-btn sm" title="移除条件" @click="draftFilters.splice(i, 1)">
-                  <el-icon><Close /></el-icon>
-                </button>
-              </div>
-              <div class="f-actions">
-                <button class="btn sm" @click="addDraftFilter"><el-icon><Plus /></el-icon>添加条件</button>
-                <span class="spacer"></span>
-                <button class="btn sm" @click="draftFilters = []">清空</button>
-                <button class="btn sm primary" @click="applyFilters">应用筛选</button>
-              </div>
-              <div class="filter-hint">多个条件之间为 AND 关系；IN 的值用逗号分隔，可用引号包裹含逗号的值。</div>
-            </div>
-          </el-popover>
+          <button
+            class="btn sm"
+            :class="{ 'has-filter': filters.length || filterPanelOpen }"
+            title="展开 / 收起筛选条件面板"
+            @click="toggleFilterPanel"
+          >
+            <el-icon><Filter /></el-icon>筛选{{ filters.length ? ` (${filters.length})` : '' }}
+          </button>
           <button class="btn sm" :disabled="!writable || importDialog.importing" title="从本地 CSV 文件导入数据到当前表（需要普通及以上模式）" @click="openImport">
             <el-icon><Upload /></el-icon>{{ importDialog.importing ? '导入中…' : '导入 CSV' }}
           </button>
@@ -110,18 +78,71 @@
           </button>
         </div>
       </div>
-      <div v-if="filters.length || sort" class="chips-row">
-        <span v-for="(f, i) in filters" :key="i" class="chip">
-          <span class="mono">{{ f.column }}</span>
-          <span class="op">{{ opLabel(f.op) }}</span>
-          <span v-if="f.op !== 'is null' && f.op !== 'is not null'" class="mono">{{ f.value }}{{ f.op === 'between' ? ' ~ ' + f.value2 : '' }}</span>
-          <button title="移除该条件" @click="removeFilter(i)">×</button>
-        </span>
+      <div v-if="filterPanelOpen" class="filter-bar">
+        <div v-if="!draftFilters.length" class="filter-empty">
+          还没有筛选条件，<button class="link-btn" @click="addDraftFilter">添加条件</button>
+        </div>
+        <div v-for="(f, i) in draftFilters" :key="f.id" class="f-row" :class="{ off: !f.enabled }">
+          <input v-model="f.enabled" type="checkbox" class="f-check" :title="f.enabled ? '停用该条件' : '启用该条件'" />
+          <el-select v-model="f.column" size="small" filterable placeholder="字段" class="f-col" :disabled="!f.enabled">
+            <el-option v-for="c in filterColumns" :key="c.name" :label="c.name" :value="c.name" />
+          </el-select>
+          <el-select v-model="f.op" size="small" class="f-op" :disabled="!f.enabled">
+            <el-option v-for="o in OPS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <template v-if="f.op !== 'is null' && f.op !== 'is not null'">
+            <el-input
+              v-model="f.value"
+              size="small"
+              :placeholder="filterValuePlaceholder(f.op)"
+              class="f-val"
+              :disabled="!f.enabled"
+              @keyup.enter="applyFilters"
+            />
+            <el-input
+              v-if="f.op === 'between'"
+              v-model="f.value2"
+              size="small"
+              placeholder="上限"
+              class="f-val f-val2"
+              :disabled="!f.enabled"
+              @keyup.enter="applyFilters"
+            />
+          </template>
+          <span class="spacer"></span>
+          <button class="icon-btn sm" title="在下方新增条件" @click="insertDraftFilter(i + 1)">
+            <el-icon><Plus /></el-icon>
+          </button>
+          <button class="icon-btn sm" title="删除该条件" @click="removeDraftFilter(i)">
+            <el-icon><Minus /></el-icon>
+          </button>
+        </div>
+        <div class="filter-where">
+          <code class="where-preview" :class="{ empty: !wherePreview }">{{ wherePreview || '未设置筛选条件' }}</code>
+          <span class="spacer"></span>
+          <button v-if="draftFilters.length" class="link-btn" title="清空下方编辑中的条件" @click="clearDraftFilters">清空</button>
+          <el-select v-model="draftLogic" size="small" class="f-logic" title="多个条件之间的组合方式">
+            <el-option label="和（所有条件）" value="and" />
+            <el-option label="或（任一条件）" value="or" />
+          </el-select>
+          <button class="btn sm primary" @click="applyFilters">应用筛选</button>
+        </div>
+        <div class="filter-hint">勾选控制条件是否生效；修改后点击「应用筛选」生效；IN 的值用逗号分隔，可用引号包裹含逗号的值。</div>
+      </div>
+      <div v-if="sort || (!filterPanelOpen && filters.length)" class="chips-row">
+        <template v-if="!filterPanelOpen">
+          <span v-for="(f, i) in filters" :key="i" class="chip">
+            <span class="mono">{{ f.column }}</span>
+            <span class="op">{{ opLabel(f.op) }}</span>
+            <span v-if="f.op !== 'is null' && f.op !== 'is not null'" class="mono">{{ f.value }}{{ f.op === 'between' ? ' ~ ' + f.value2 : '' }}</span>
+            <button title="移除该条件" @click="removeFilter(i)">×</button>
+          </span>
+        </template>
         <span v-if="sort" class="chip accent">
           排序 <span class="mono">{{ sort.column }} {{ sort.desc ? '↓' : '↑' }}</span>
           <button title="取消排序" @click="clearSort">×</button>
         </span>
-        <button class="link-btn" @click="clearAllFilters">清空全部条件</button>
+        <button v-if="!filterPanelOpen" class="link-btn" @click="clearAllFilters">清空全部条件</button>
       </div>
     </header>
 
@@ -256,8 +277,8 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import {
-  ArrowLeft, ArrowRight, CircleClose, Close, CopyDocument, Delete, Document, DocumentCopy, Download,
-  Filter, FolderOpened, Grid, Lock, Plus, Refresh, Search, Setting, Upload, View, Warning,
+  ArrowLeft, ArrowRight, CircleClose, CopyDocument, Delete, Document, DocumentCopy, Download,
+  Filter, FolderOpened, Grid, Lock, Minus, Plus, Refresh, Search, Setting, Upload, View, Warning,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
@@ -289,6 +310,33 @@ const OPS = [
   { value: 'is not null', label: '不为 NULL' },
 ]
 const opLabel = (v: string) => OPS.find((o) => o.value === v)?.label.split(' ').slice(1).join(' ') || v
+type FilterLogic = 'and' | 'or'
+interface DraftFilter extends RowFilter {
+  id: number
+  enabled: boolean
+}
+function filterValuePlaceholder(op: string): string {
+  if (op === 'between') return '下限'
+  if (op === 'in' || op === 'not in') return '值1, 值2'
+  if (op === 'like' || op === 'not like') return '包含文本'
+  return '值'
+}
+// filterCondSql 把单个筛选条件格式化为 SQL 片段（仅用于界面预览，实际查询全部参数化）。
+function filterCondSql(f: RowFilter): string {
+  const col = quoteIdent(f.column)
+  if (f.op === 'is null' || f.op === 'is not null') return `${col} ${f.op.toUpperCase()}`
+  if (f.op === 'in' || f.op === 'not in') {
+    const vals = f.value.split(',').map((s) => `'${s.trim().replace(/'/g, "''")}'`).join(', ')
+    return `${col} ${f.op.toUpperCase()} (${vals})`
+  }
+  if (f.op === 'between') return `${col} BETWEEN '${f.value}' AND '${f.value2 || ''}'`
+  if (f.op === 'like' || f.op === 'not like') return `${col} ${f.op.toUpperCase()} '%${f.value}%'`
+  return `${col} ${f.op} '${f.value.replace(/'/g, "''")}'`
+}
+function combineFilterSql(conds: string[], logic: FilterLogic): string {
+  if (conds.length <= 1) return conds[0] || ''
+  return logic === 'or' ? `(${conds.join(' OR ')})` : conds.join(' AND ')
+}
 
 const loading = ref(false)
 const error = ref('')
@@ -300,6 +348,7 @@ const pageSize = ref(100)
 const searchInput = ref('')
 const appliedSearch = ref('')
 const filters = ref<RowFilter[]>([])
+const filterLogic = ref<FilterLogic>('and')
 const sort = ref<Sort | null>(null)
 const selected = ref<number[]>([])
 const activeCell = ref<{ r: number; c: number } | null>(null)
@@ -327,19 +376,54 @@ const canCopy = computed(() => selected.value.length > 0 || !!activeCell.value)
 
 const rowDialog = reactive({ visible: false, mode: 'view' as 'insert' | 'edit' | 'view', row: null as Record<string, unknown> | null })
 const sqlDialog = reactive({ visible: false, text: '' })
-const filterPop = ref(false)
-const draftFilters = ref<RowFilter[]>([])
+const filterPanelOpen = ref(false)
+const draftFilters = ref<DraftFilter[]>([])
+const draftLogic = ref<FilterLogic>('and')
+let draftSeq = 0
 
-function syncDraftFilters() {
-  draftFilters.value = filters.value.map((f) => ({ ...f }))
+// draftComplete 判断草稿条件是否填写完整（不完整的行不计入 WHERE 预览，应用时另行提示）。
+function draftComplete(f: DraftFilter): boolean {
+  if (!f.enabled || !f.column.trim()) return false
+  if (f.op === 'is null' || f.op === 'is not null') return true
+  if (!f.value.trim()) return false
+  return f.op !== 'between' || !!(f.value2 || '').trim()
+}
+const wherePreview = computed(() => {
+  const conds = draftFilters.value.filter(draftComplete).map(filterCondSql)
+  return conds.length ? `WHERE ${combineFilterSql(conds, draftLogic.value)}` : ''
+})
+
+function newDraft(): DraftFilter {
+  return { id: ++draftSeq, enabled: true, column: filterColumns.value[0]?.name || '', op: '=', value: '', value2: '' }
+}
+function toggleFilterPanel() {
+  if (filterPanelOpen.value) {
+    filterPanelOpen.value = false
+    return
+  }
+  // 打开面板时以已生效条件为草稿；未应用的修改在收起时丢弃
+  draftFilters.value = filters.value.length
+    ? filters.value.map((f) => ({ id: ++draftSeq, enabled: true, column: f.column, op: f.op, value: f.value, value2: f.value2 || '' }))
+    : [newDraft()]
+  draftLogic.value = filterLogic.value
+  filterPanelOpen.value = true
 }
 function addDraftFilter() {
-  draftFilters.value.push({ column: filterColumns.value[0]?.name || '', op: '=', value: '', value2: '' })
+  draftFilters.value.push(newDraft())
+}
+function insertDraftFilter(i: number) {
+  draftFilters.value.splice(i, 0, newDraft())
+}
+function removeDraftFilter(i: number) {
+  draftFilters.value.splice(i, 1)
+}
+function clearDraftFilters() {
+  draftFilters.value = []
 }
 function applyFilters() {
   const cleaned: RowFilter[] = []
   for (const f of draftFilters.value) {
-    if (!f.column) continue
+    if (!f.enabled || !f.column) continue
     const noVal = f.op === 'is null' || f.op === 'is not null'
     if (!noVal && !f.value.trim() && f.op !== 'between') {
       ElMessage.warning(`请填写字段 ${f.column} 的筛选值`)
@@ -349,10 +433,10 @@ function applyFilters() {
       ElMessage.warning(`请填写字段 ${f.column} 的区间上下限`)
       return
     }
-    cleaned.push({ ...f })
+    cleaned.push({ column: f.column, op: f.op, value: f.value, value2: f.op === 'between' ? f.value2 || '' : '' })
   }
   filters.value = cleaned
-  filterPop.value = false
+  filterLogic.value = draftLogic.value
   reload(1)
 }
 function removeFilter(i: number) {
@@ -361,6 +445,9 @@ function removeFilter(i: number) {
 }
 function clearAllFilters() {
   filters.value = []
+  filterLogic.value = 'and'
+  draftFilters.value = []
+  draftLogic.value = 'and'
   sort.value = null
   searchInput.value = ''
   appliedSearch.value = ''
@@ -384,6 +471,7 @@ async function loadRows() {
   try {
     const res = await api.queryRows(connId.value, db.value, table.value, {
       filters: filters.value,
+      filterLogic: filterLogic.value,
       search: appliedSearch.value,
       sort: sort.value ? [sort.value] : [],
       page: page.value,
@@ -637,6 +725,7 @@ async function exportCsv() {
   try {
     const { blob, filename } = await api.exportRows(connId.value, db.value, table.value, {
       filters: filters.value,
+      filterLogic: filterLogic.value,
       search: appliedSearch.value,
       sort: sort.value ? [sort.value] : [],
     })
@@ -654,16 +743,8 @@ function showSqlPreview() {
   lines.push('SELECT *')
   lines.push(`FROM ${quoteIdent(db.value)}.${quoteIdent(table.value)}`)
   const conds: string[] = []
-  for (const f of filters.value) {
-    const col = quoteIdent(f.column)
-    if (f.op === 'is null' || f.op === 'is not null') conds.push(`${col} ${f.op.toUpperCase()}`)
-    else if (f.op === 'in' || f.op === 'not in') {
-      const vals = f.value.split(',').map((s) => `'${s.trim().replace(/'/g, "''")}'`).join(', ')
-      conds.push(`${col} ${f.op.toUpperCase()} (${vals})`)
-    } else if (f.op === 'between') conds.push(`${col} BETWEEN '${f.value}' AND '${f.value2 || ''}'`)
-    else if (f.op === 'like' || f.op === 'not like') conds.push(`${col} ${f.op.toUpperCase()} '%${f.value}%'`)
-    else conds.push(`${col} ${f.op} '${f.value.replace(/'/g, "''")}'`)
-  }
+  const filterSql = combineFilterSql(filters.value.map(filterCondSql), filterLogic.value)
+  if (filterSql) conds.push(filterSql)
   if (appliedSearch.value) {
     const charCols = (structure.value?.columns || []).filter((c) =>
       ['char', 'varchar', 'text', 'tinytext', 'mediumtext', 'longtext', 'enum', 'set', 'json', 'date', 'datetime', 'timestamp', 'time', 'year'].includes(c.dataType.toLowerCase()),
@@ -954,32 +1035,93 @@ watch(
 .jump-input:focus {
   border-color: var(--accent);
 }
-.filter-panel {
+.filter-bar {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
 }
 .filter-empty {
   font-size: 12px;
   color: var(--text-3);
-  padding: 4px 2px;
+  padding: 2px;
 }
 .f-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.f-actions {
+.f-row.off .f-col,
+.f-row.off .f-op,
+.f-row.off .f-val {
+  opacity: 0.55;
+}
+.f-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.f-col {
+  width: 156px;
+  flex: none;
+}
+.f-op {
+  width: 138px;
+  flex: none;
+}
+.f-val {
+  flex: 1 1 160px;
+  min-width: 120px;
+  max-width: 420px;
+}
+.f-val2 {
+  flex: 0 1 120px;
+  min-width: 90px;
+}
+.filter-bar .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.filter-bar .icon-btn .el-icon {
+  font-size: 13px;
+}
+.filter-where {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.where-preview {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+}
+.where-preview.empty {
+  font-family: inherit;
+  color: var(--text-3);
+}
+.f-logic {
+  width: 136px;
+  flex: none;
 }
 .filter-hint {
   font-size: 11.5px;
   color: var(--text-3);
   line-height: 1.5;
-  margin-top: 2px;
 }
 .sql-preview {
   margin: 0;
