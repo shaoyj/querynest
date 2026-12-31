@@ -120,8 +120,9 @@
           <el-icon><FolderAdd /></el-icon>
         </button>
         <el-dropdown trigger="click" @command="onDbViewCmd">
-          <button class="icon-btn" :class="{ on: dbView.mode !== 'all' }" title="数据库显示设置" :disabled="!conn">
+          <button class="icon-btn view-btn" :class="{ on: dbView.mode !== 'all' }" title="显示或隐藏数据库" :disabled="!conn">
             <el-icon><Filter /></el-icon>
+            <span>{{ dbView.mode === 'all' ? '显示' : dbView.mode === 'hidden' ? '已隐藏' : '指定' }}</span>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -1261,6 +1262,15 @@ async function submitCreateDb() {
 }
 .icon-btn.on {
   color: var(--accent);
+}
+.icon-btn.view-btn {
+  width: auto;
+  gap: 3px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+.icon-btn.view-btn .el-icon {
+  font-size: 13px;
 }
 .view-opt {
   display: inline-flex;
