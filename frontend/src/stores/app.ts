@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
 import type { Connection, ConnectionInput, Database, Engine, Group, GroupKind, Table, Tab, TabType } from '@/types'
+import { getPref, setPref } from '@/utils/prefs'
 
 export interface ConnStatus {
   state: 'idle' | 'ok' | 'error' | 'loading'
@@ -28,7 +29,7 @@ export const state = reactive({
   objectsLoading: {} as Record<string, boolean>,
   objectsError: {} as Record<string, string>,
   activeDb: '',
-  // MySQL 数据库使用频次（按数据源分别保存在 localStorage，用于侧栏常用数据库置顶排序）
+  // MySQL 数据库使用频次（按数据源分别保存在本机 SQLite 并缓存 localStorage，用于侧栏常用数据库置顶排序）
   dbUsage: {} as Record<string, Record<string, number>>,
   tabs: [] as Tab[],
   activeTabKey: '',
@@ -118,11 +119,7 @@ export function canAdmin(connId: string): boolean {
 export function applyTheme(theme: 'light' | 'dark') {
   state.theme = theme
   document.documentElement.classList.toggle('dark', theme === 'dark')
-  try {
-    localStorage.setItem('querynest.theme', theme)
-  } catch {
-    /* ignore */
-  }
+  setPref('querynest.theme', theme)
 }
 
 export async function toggleTheme() {
@@ -136,12 +133,7 @@ export async function toggleTheme() {
 }
 
 export async function initApp() {
-  let localTheme: string | null = null
-  try {
-    localTheme = localStorage.getItem('querynest.theme')
-  } catch {
-    /* ignore */
-  }
+  const localTheme = getPref('querynest.theme')
   if (localTheme === 'dark' || localTheme === 'light') applyTheme(localTheme)
   try {
     const [meta, settings, conns, groupsRes] = await Promise.all([api.meta(), api.getSettings(), api.listConnections(), api.groups()])
@@ -149,12 +141,7 @@ export async function initApp() {
     state.connections = conns.connections
     state.groups = groupsRes.groups
     if (!localTheme && (settings.theme === 'dark' || settings.theme === 'light')) applyTheme(settings.theme)
-    let last = ''
-    try {
-      last = localStorage.getItem('querynest.lastConn') || ''
-    } catch {
-      /* ignore */
-    }
+    const last = getPref('querynest.lastConn') || ''
     state.ready = true
     if (last && state.connections.some((c) => c.id === last)) {
       await selectConnection(last)
@@ -244,7 +231,7 @@ export async function selectConnection(id: string) {
   state.databases = []
   state.dbError = ''
   try {
-    localStorage.setItem('querynest.lastConn', id)
+    setPref('querynest.lastConn', id)
   } catch {
     /* ignore */
   }
@@ -264,7 +251,7 @@ export async function loadDatabases(connId: string) {
     const conn = state.connections.find((c) => c.id === connId)
     let saved = ''
     try {
-      saved = localStorage.getItem(`querynest.lastDb.${connId}`) || ''
+      saved = getPref(`querynest.lastDb.${connId}`) || ''
     } catch {
       /* ignore */
     }
@@ -285,11 +272,7 @@ export async function loadDatabases(connId: string) {
 export function setActiveDb(db: string, track = true) {
   state.activeDb = db
   if (state.activeConnId) {
-    try {
-      localStorage.setItem(`querynest.lastDb.${state.activeConnId}`, db)
-    } catch {
-      /* ignore */
-    }
+    setPref(`querynest.lastDb.${state.activeConnId}`, db)
     if (track && db && connEngine(state.activeConnId) !== 'redis') recordDbUsage(state.activeConnId, db)
   }
 }
@@ -301,7 +284,7 @@ export function ensureDbUsage(connId: string): Record<string, number> {
   if (cached) return cached
   const usage: Record<string, number> = {}
   try {
-    const raw = localStorage.getItem(`querynest.dbUsage.${connId}`)
+    const raw = getPref(`querynest.dbUsage.${connId}`)
     const parsed = raw ? JSON.parse(raw) : null
     if (parsed && typeof parsed === 'object') {
       for (const [name, count] of Object.entries(parsed)) {
@@ -318,11 +301,7 @@ export function ensureDbUsage(connId: string): Record<string, number> {
 function recordDbUsage(connId: string, db: string) {
   const usage = ensureDbUsage(connId)
   usage[db] = (usage[db] || 0) + 1
-  try {
-    localStorage.setItem(`querynest.dbUsage.${connId}`, JSON.stringify(usage))
-  } catch {
-    /* ignore */
-  }
+  setPref(`querynest.dbUsage.${connId}`, JSON.stringify(usage))
 }
 
 export async function loadObjects(db: string, force = false) {

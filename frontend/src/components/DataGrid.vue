@@ -86,6 +86,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { cellDisplay, cellText, copyText } from '@/utils/format'
+import { getPref, removePref, setPref } from '@/utils/prefs'
 
 export interface GridColumn {
   key: string
@@ -289,9 +290,9 @@ function onResize() {
 function loadOverrides(key: string) {
   for (const k of Object.keys(overrides)) delete overrides[k]
   if (!key) return
+  const raw = getPref(key)
+  if (!raw) return
   try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return
     const obj = JSON.parse(raw) as Record<string, unknown>
     for (const [k, v] of Object.entries(obj)) {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) overrides[k] = v
@@ -303,12 +304,8 @@ function loadOverrides(key: string) {
 
 function saveOverrides() {
   if (!props.storageKey) return
-  try {
-    if (Object.keys(overrides).length) localStorage.setItem(props.storageKey, JSON.stringify(overrides))
-    else localStorage.removeItem(props.storageKey)
-  } catch {
-    /* ignore quota / privacy mode */
-  }
+  if (Object.keys(overrides).length) setPref(props.storageKey, JSON.stringify(overrides))
+  else removePref(props.storageKey)
 }
 
 function startResize(e: MouseEvent, ci: number) {

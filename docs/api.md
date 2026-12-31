@@ -62,8 +62,9 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/meta` | 版本、密码存储方式（`keyring`）、令牌 |
-| GET | `/api/settings` | `{ "theme": "light" \| "dark" \| "" }` |
+| GET | `/api/settings` | `{ "theme": "light" \| "dark" \| "", "prefs": { "querynest.*": "..." } }`；`prefs` 为按数据源等维度保存的客户端界面偏好（本机 SQLite `settings` 表 `pref:` 前缀） |
 | PUT | `/api/settings` | 保存主题 |
+| PUT | `/api/settings/prefs` | 保存或删除界面偏好：请求体 `{ "prefs": { "querynest.*": "值" } }`，值为 `null` 表示删除；键必须以 `querynest.` 开头 |
 
 ### 分组（数据源分组 / SQL 收藏分组）
 

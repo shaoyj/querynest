@@ -9,8 +9,9 @@ const seg = (s: string) => encodeURIComponent(s)
 
 export const api = {
   meta: () => request<{ version: string; keyring: boolean }>('GET', '/api/meta'),
-  getSettings: () => request<{ theme: string }>('GET', '/api/settings'),
+  getSettings: () => request<{ theme: string; prefs?: Record<string, string> }>('GET', '/api/settings'),
   putSettings: (theme: string) => request<{ theme: string }>('PUT', '/api/settings', { theme }),
+  savePrefs: (prefs: Record<string, string | null>) => request<{ ok: boolean }>('PUT', '/api/settings/prefs', { prefs }),
 
   // 分组（数据源分组 / SQL 收藏分组）
   groups: () => request<{ groups: Group[] }>('GET', '/api/groups'),

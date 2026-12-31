@@ -317,6 +317,7 @@ import { errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import RedisKeyBrowser from './RedisKeyBrowser.vue'
 import type { Connection, Database, Group, Table } from '@/types'
+import { getPref, removePref, setPref } from '@/utils/prefs'
 
 const CONNS_H_KEY = 'querynest.sidebar.connsHeight'
 
@@ -337,12 +338,8 @@ const connsHeight = ref<number | null>(readConnsHeight())
 const dragging = ref(false)
 
 function readConnsHeight(): number | null {
-  try {
-    const v = Number(localStorage.getItem(CONNS_H_KEY))
-    return Number.isFinite(v) && v > 0 ? v : null
-  } catch {
-    return null
-  }
+  const v = Number(getPref(CONNS_H_KEY))
+  return Number.isFinite(v) && v > 0 ? v : null
 }
 
 function startResize(e: MouseEvent) {
@@ -364,13 +361,7 @@ function startResize(e: MouseEvent) {
     window.removeEventListener('mouseup', onUp)
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
-    if (connsHeight.value !== null) {
-      try {
-        localStorage.setItem(CONNS_H_KEY, String(connsHeight.value))
-      } catch {
-        /* ignore */
-      }
-    }
+    if (connsHeight.value !== null) setPref(CONNS_H_KEY, String(connsHeight.value))
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
@@ -380,11 +371,7 @@ function startResize(e: MouseEvent) {
 
 function resetConnsHeight() {
   connsHeight.value = null
-  try {
-    localStorage.removeItem(CONNS_H_KEY)
-  } catch {
-    /* ignore */
-  }
+  removePref(CONNS_H_KEY)
 }
 
 const conn = computed(() => store.activeConn.value)
@@ -471,14 +458,14 @@ const dbRows = computed<DbRow[]>(() => {
   return rows
 })
 
-// ---------- 数据库显示偏好（按数据源保存到 localStorage） ----------
+// ---------- 数据库显示偏好（按数据源保存到 localStorage 并同步本机 SQLite） ----------
 const dbViewKey = (cid: string) => `querynest.dbView.${cid}`
 
 function loadDbView(cid: string) {
   let next: { mode: DbViewMode; names: string[] } = { mode: 'all', names: [] }
   if (cid) {
     try {
-      const raw = localStorage.getItem(dbViewKey(cid))
+      const raw = getPref(dbViewKey(cid))
       const parsed = raw ? JSON.parse(raw) : null
       if (parsed && (parsed.mode === 'all' || parsed.mode === 'pick' || parsed.mode === 'hidden')) {
         next = {
@@ -497,11 +484,7 @@ function setDbView(mode: DbViewMode, names: string[] = []) {
   dbView.value = { mode, names }
   const cid = connId.value
   if (!cid) return
-  try {
-    localStorage.setItem(dbViewKey(cid), JSON.stringify(dbView.value))
-  } catch {
-    /* ignore */
-  }
+  setPref(dbViewKey(cid), JSON.stringify(dbView.value))
 }
 
 function onDbViewCmd(cmd: string) {

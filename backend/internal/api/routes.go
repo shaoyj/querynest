@@ -16,6 +16,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/meta", s.handleMeta)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
+	mux.HandleFunc("PUT /api/settings/prefs", s.handlePutPrefs)
 
 	// 分组（数据源分组 / SQL 收藏分组）
 	mux.HandleFunc("GET /api/groups", s.handleListGroups)
@@ -140,9 +141,17 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metaResp{Version: s.version, Keyring: s.secrets.KeyringAvailable(), Token: s.token})
 }
 
+const prefKeyPrefix = "querynest."
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	prefs, err := s.store.SettingsWithPrefix("pref:")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"theme": s.store.Setting("theme"),
+		"prefs": prefs,
 	})
 }
 
@@ -163,4 +172,37 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"theme": body.Theme})
+}
+
+// handlePutPrefs 保存或删除客户端界面偏好（按数据源等维度），值传 null 表示删除。
+func (s *Server) handlePutPrefs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Prefs map[string]*string `json:"prefs"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		respondError(w, err)
+		return
+	}
+	for k, v := range body.Prefs {
+		if !strings.HasPrefix(k, prefKeyPrefix) || len(k) > 300 {
+			respondError(w, badRequest("无效的界面偏好键"))
+			return
+		}
+		if v == nil {
+			if err := s.store.DeleteSetting("pref:" + k); err != nil {
+				respondError(w, err)
+				return
+			}
+			continue
+		}
+		if len(*v) > 256*1024 {
+			respondError(w, badRequest("界面偏好内容过大"))
+			return
+		}
+		if err := s.store.SetSetting("pref:"+k, *v); err != nil {
+			respondError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
