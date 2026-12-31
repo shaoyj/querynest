@@ -1,0 +1,176 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" width="96" height="96" alt="QueryNest Logo" />
+</p>
+
+<h1 align="center">QueryNest</h1>
+
+<p align="center">本地运行的开源数据库管理工具 · MySQL / MariaDB / Redis</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2f6feb.svg" /></a>
+  <img alt="Go 1.23" src="https://img.shields.io/badge/Go-1.23-00add8.svg" />
+  <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-42b883.svg" />
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4b5563.svg" />
+  <img alt="Single binary" src="https://img.shields.io/badge/single%20binary-go%3Aembed-2f6feb.svg" />
+</p>
+
+轻量级、本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）。单个可执行文件同时内置 Go 本地服务与 Vue 3 Web 界面，启动后自动打开浏览器，**无需安装 Node/Go、无需远程服务器或云端账号**，数据与配置全部保存在本机。
+
+QueryNest（querynest）是一款开源、本地优先的数据库管理工具 / 数据库客户端：可作为 MySQL 客户端、MariaDB 图形化工具与 Redis 可视化工具使用，内置 SQL 工作台、常用 SQL 语句模板、表结构与数据编辑、Redis 命令控制台与键空间浏览，适合寻找**单文件、免安装、本地运行的 Web 数据库管理工具**的开发者。
+
+![QueryNest 界面预览](docs/assets/og-cover.png)
+
+> 界面与交互参考了桌面数据库工具的常见使用习惯，但前后端代码、品牌与视觉均为独立设计与实现，未使用任何第三方客户端的源码或素材。
+
+## 功能概览
+
+| 模块 | 能力 |
+| --- | --- |
+| 数据源管理 | 新增 / 编辑 / 删除 / 测试连接 / 状态与版本探测 / 快速切换；**账号与密码本机记住**（账号写入本地 SQLite，密码保存在系统凭据库或本地 AES-256-GCM 加密文件，接口永不返回密码） |
+| 数据源分组 | 数据源支持分组保存与折叠展示；支持新建分组、新建/编辑数据源时直接输入新分组名就地创建、重命名、删除分组（删除分组不删除数据源） |
+| 数据库管理 | 数据库列表、创建、删除（需输入库名二次确认，系统库禁止删除）、库信息与建库 SQL、表 / 视图浏览、搜索与刷新 |
+| 数据表结构 | 字段与索引可视化查看、建表 SQL；新增 / 编辑 / 删除字段、创建 / 删除索引、重命名表、修改表备注、删除表；所有结构变更先生成 SQL 预览并确认后执行 |
+| 表数据（DML） | 分页、字段筛选（多条件 AND）、字符字段搜索、点击表头排序、新增 / 编辑 / 删除 / 批量删除 / 复制记录、单条详情、NULL / JSON / 日期 / 二进制（十六进制预览）展示、复制单元格 / 整行、CSV 导出（流式）、当前查询 SQL 预览；无主键表安全处理 |
+| SQL 工作台 | Monaco 编辑器（语法高亮、SQL 补全）、执行全部 / 执行选中、多语句、多标签、耗时 / 影响行数 / 错误信息、取消查询、超时与结果行数上限、格式化、结果复制与 CSV 导出、执行历史（最多 200 条）、**SQL 收藏并支持分组保存**（新建 / 重命名 / 移动 / 删除分组与收藏） |
+| 常用语句 | 内置 25 个 SQL 模板（新建账号并授权、新建 / 修改 / 删除数据库、新建表 / 复制表结构 / 新增字段 / 添加索引、查看授权 / 表体积 / 连接进程 / 服务器状态等），按分类与搜索选择模板 → 表单参数 → 实时 SQL 预览 → **直接执行**或插入编辑器；按当前权限模式限制，高危模板执行前二次确认 |
+| Redis 数据源 | 独立于 SQL 工作台的查询界面：**命令控制台**（REPL 提示符、命令历史、快捷命令条、按回复类型结构化展示：哈希/配置成表、INFO 分区、键列表可点击）、**键空间浏览器**（SCAN 分页、模式匹配、类型徽章与 TTL、新建 / 删除键）、**分类型键详情**（String 编辑、Hash / List / Set / ZSet 增删改、TTL 设置与持久化、Stream 只读查看）；AUTH / ACL 用户名、默认 DB 选择 |
+| 操作权限 | 每个数据源单独配置只读 / 普通 / 管理三种模式，由 Go 服务端强制校验；MySQL 基于 SQL 词法分析判定语句类型，Redis 基于命令分级白名单；无法可靠识别时保守拒绝 |
+| 界面 | 左侧数据源 + 数据库 / 表树（Redis 为键空间），中间多标签工作区，底部结果区，顶部工具栏；浅色 / 深色主题；虚拟滚动表格；紧凑清晰的桌面级布局 |
+
+## 技术架构
+
+```
+┌──────────────────── 单个可执行文件 (go:embed) ────────────────────┐
+│  Go 1.23 本地服务（默认仅监听 127.0.0.1 随机端口）                 │
+│   ├─ net/http ServeMux：本地 API + 安全中间件（Host/Origin/Token）│
+│   ├─ internal/api       路由与处理器（统一错误码）                 │
+│   ├─ internal/guard     SQL 词法分析与权限守卫                     │
+│   ├─ internal/sqlx      连接池、元数据、DML、DDL 生成、结果集      │
+│   ├─ internal/redisx    RESP2 客户端、连接池与 Redis 命令守卫      │
+│   ├─ internal/config    本地 SQLite（modernc.org/sqlite，纯 Go）   │
+│   ├─ internal/secret    系统凭据库 / AES-256-GCM 加密文件          │
+│   └─ internal/web       嵌入的前端构建产物（Vue 3 + Element Plus）│
+└────────────────────────────────────────────────────────────────────┘
+          ▲ 同源 HTTP（X-App-Token）        │ 连接池 → MySQL / MariaDB / Redis
+          │                                ▼
+   浏览器（自动打开）          本机或远程的 MySQL / MariaDB / Redis
+```
+
+- **前端**：Vue 3 + TypeScript + Vite + Element Plus（按需引入）+ Monaco Editor（动态加载）+ 自研虚拟滚动表格。
+- **后端**：Go 标准库 `http.ServeMux`（Go 1.22+ 方法 / 路径参数路由）+ `database/sql` + `go-sql-driver/mysql`；Redis 客户端为自研纯标准库 RESP2 实现（`internal/redisx`，无第三方依赖）；不引入 Web 框架。
+- **本地存储**：SQLite 单文件 `querynest.db`（数据源、分组、历史、收藏、设置）；旧版 `config.json` 首次启动自动迁移。
+- **密码存储**：优先系统凭据库（macOS Keychain / Windows Credential Manager / Linux Secret Service），不可用时回退本地 AES-256-GCM 加密文件（密钥文件与数据文件权限 0600）。
+
+更完整的设计说明见 [docs/architecture.md](docs/architecture.md)。
+
+## 快速开始
+
+### 使用预编译版本
+
+从 `dist/`（或 Releases）取对应平台文件，直接运行：
+
+```bash
+./querynest-darwin-arm64          # macOS Apple Silicon
+./querynest-linux-amd64           # Linux
+querynest-windows-amd64.exe       # Windows
+```
+
+启动后终端会输出本地地址（例如 `http://127.0.0.1:54321/`）并自动打开默认浏览器。无需安装 Node 或 Go。
+
+常用参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `-port 8080` | 指定端口；被占用时自动回退随机端口（默认随机） |
+| `-no-browser` | 启动后不自动打开浏览器 |
+| `-data-dir <目录>` | 配置与数据目录，默认 `系统用户配置目录/querynest`（macOS 为 `~/Library/Application Support/querynest`） |
+
+### 从源码构建
+
+前置：Go 1.23+、Node.js 20+（推荐 pnpm）。一条命令完成前端构建、资源嵌入与跨平台编译：
+
+```bash
+./scripts/build.sh                      # 构建前端 + 5 个平台到 dist/
+VERSION=1.2.0 ./scripts/build.sh        # 指定版本号
+TARGETS="darwin/arm64 linux/amd64" ./scripts/build.sh   # 只构建部分平台
+SKIP_FRONTEND=1 ./scripts/build.sh      # 仅重编 Go
+```
+
+Windows 可使用 `.\scripts\build.ps1`。
+
+### 本地开发
+
+```bash
+./scripts/dev.sh
+```
+
+同时启动 Go 后端（`127.0.0.1:18080`，不打开浏览器）与 Vite 开发服务器（`http://127.0.0.1:5173/`，`/api` 代理到后端）。开发模式通过 `QUERYNEST_TOKEN` 固定令牌；生产运行始终使用每次启动生成的随机令牌。
+
+### 数据文件位置与备份
+
+数据目录下：
+
+| 文件 | 说明 |
+| --- | --- |
+| `querynest.db`（含 `-wal` / `-shm`） | SQLite：数据源、分组、执行历史、SQL 收藏与分组、设置（不含密码） |
+| `secrets.key` / `secrets.json` | 仅在系统凭据库不可用时出现：AES-256-GCM 加密的密码文件（0600） |
+| `config.json.migrated` | 旧版 JSON 配置迁移后的备份 |
+
+备份/迁移时复制整个数据目录即可；密码若在系统凭据库中，需要在目标机器的凭据库中重新保存。
+
+## 操作权限说明
+
+每个数据源单独设置，服务端强制校验，**不能替代 MySQL 自身账号权限**：
+
+| 模式 | 允许 | 禁止 |
+| --- | --- | --- |
+| 只读（默认） | `SELECT` / `SHOW` / `DESC` / `EXPLAIN` / `USE` / `TABLE` / `VALUES` 等查询 | 所有写操作、DDL、`SELECT ... INTO OUTFILE`、`FOR UPDATE` 等 |
+| 普通 | 查询 + `INSERT` / `UPDATE` / `DELETE` / `REPLACE`（无 WHERE 会警告并二次确认） | 库 / 表 / 字段结构管理等 DDL |
+| 管理 | 常见 DDL 与 DML（删除操作仍需确认）、账号权限管理（`CREATE / ALTER / DROP / RENAME USER`、`GRANT`、`REVOKE`、`FLUSH PRIVILEGES`） | 存储过程 / 触发器 / 事件、服务器管理、`SET` / `CALL` / `LOAD` / 事务控制 / `KILL` / `SHUTDOWN`、其他 `FLUSH` 形式等，一律拒绝 |
+
+多语句逐条判定，任一条超出权限则整批拒绝；判定基于词法分析（正确跳过字符串、反引号标识符、注释与 MySQL 条件注释），无法可靠识别时保守拒绝。
+
+Redis 数据源使用独立的命令分级守卫（`internal/redisx`）：只读模式仅允许 `GET` / `SCAN` / `TYPE` / `TTL` / `HGETALL` 等读取命令；普通模式额外允许 `SET` / `HSET` / `DEL` / `EXPIRE` 等数据写入；管理模式额外允许 `FLUSHDB` / `FLUSHALL` / `CONFIG SET` / `ACL SETUSER` 等管理命令；`SELECT` / `AUTH` / 事务 / 订阅 / 阻塞弹出 / `SHUTDOWN` / `DEBUG` / `MONITOR` 等命令一律拒绝，未登记命令保守拒绝。
+
+## 安全设计
+
+- 默认仅监听 `127.0.0.1`，端口冲突自动回退随机端口。
+- 本地 API 防护：Host 白名单（防 DNS Rebinding）、`Origin` 必须与 Host 同源、自定义头令牌 `X-App-Token`（防 CSRF，跨站页面无法读取首页注入的令牌）、非 GET 请求必须 `Content-Type: application/json`。
+- 响应头：CSP、`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer`。
+- 密码不写入日志、不返回前端、不进入 URL；SQLite 与加密文件中不含明文密码。
+- 查询支持超时、取消、结果行数上限、并发限制（16）与连接池上限（每数据源 4 连接）。
+- 危险操作（删除库 / 表 / 字段、清空、DROP / TRUNCATE）需输入名称或通过 SQL 预览确认，不会静默执行。
+
+## 已知限制
+
+- MySQL 侧仅支持 MySQL / MariaDB，不适用于 PostgreSQL、SQLite 等其他关系库。
+- Redis 支持单实例（RESP2、AUTH 账号密码、逻辑库 SELECT），暂不支持 Cluster / Sentinel 拓扑；Stream 键仅支持只读查看；单值超过 256KB 或集合超过展示上限时会截断并提示；键空间浏览受 `SCAN` 语义影响，不保证强一致快照。
+- 浏览器首次向远程主机发起连接时，需要该 MySQL 账号允许从本机连接。
+- SQL 权限守卫不是完整的 MySQL 语法解析器：对视图 / 存储函数内部副作用、动态 SQL、复杂注释混淆等极端场景可能偏保守（拒绝执行），请以 MySQL 账号权限作为最终边界。
+- 二进制字段仅展示十六进制预览（默认前 64 字节），编辑需在 SQL 工作台完成。
+- CSV 导出单次上限 50 万行；SQL 结果集默认上限 1000 行（可调至 10000 行），超出会截断并提示。
+- 表数据编辑要求表有主键或整行可唯一匹配（无主键表会按整行匹配并校验仅影响 1 行，失败时回滚）。
+- 仅本机单用户使用，不提供多人协作或远程访问模式。
+- 本地 SQLite 存储不加密数据源配置（不含密码）；密码依赖系统凭据库或本机加密文件保护，请妥善保护本机账户与数据目录权限。
+
+## 文档索引
+
+- [AGENTS.md](AGENTS.md) — AI 工程入口：目录地图、架构、硬约束、修改配方与验证要求（`CLAUDE.md` 为指向它的符号链接）
+- [llms.txt](llms.txt) — 面向 AI 工具与 AI 搜索的精简项目索引
+- [docs/architecture.md](docs/architecture.md) — 架构、目录结构、数据流、存储模型、权限与安全设计
+- [docs/api.md](docs/api.md) — 本地 API、错误码与权限矩阵
+- [docs/usage.md](docs/usage.md) — 基本使用教程
+- [docs/security-performance.md](docs/security-performance.md) — 性能与安全验证方法与实测结果
+- [docs/third-party-licenses.md](docs/third-party-licenses.md) — 第三方依赖许可证清单
+- [docs/seo.md](docs/seo.md) — SEO、社交封面与 GitHub 仓库元信息配置
+- [docs/INDEX.md](docs/INDEX.md) — 文档导航
+
+## 参与贡献
+
+- 想新增功能或修复问题？先读 [AGENTS.md](AGENTS.md)，其中列出了目录地图、关键约束与常见需求的修改配方，适合直接交给 AI 编码工具按步骤完成。
+- 修改后请运行 `cd backend && go test ./...` 与 `cd frontend && pnpm build`，涉及数据库或界面时用真实实例与浏览器验证。
+- 文档索引见 [docs/INDEX.md](docs/INDEX.md)；新增文档请同步登记。
+
+## 许可证
+
+[MIT](LICENSE)

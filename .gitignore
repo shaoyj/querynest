@@ -1,0 +1,14 @@
+# 依赖与构建产物
+node_modules/
+frontend/dist/
+backend/internal/web/dist/
+.dev-data/
+
+# 构建输出
+dist/
+
+# 本地工具与临时文件
+.workbuddy/
+.DS_Store
+*.log
+*.local

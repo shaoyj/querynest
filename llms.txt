@@ -1,0 +1,31 @@
+# QueryNest
+
+> QueryNest 是本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）：单个 Go 可执行文件内嵌 Vue 3 Web 界面，提供 SQL 工作台、内置常用语句模板、表结构与数据编辑、Redis 命令控制台与键空间浏览，以及服务端强制的只读 / 普通 / 管理三级权限守卫。数据与配置保存在本机（SQLite + 系统凭据库），无云端依赖，MIT 开源。
+
+## 核心事实
+
+- 仓库：https://github.com/shaoyongjun/querynest
+- 技术栈：Go 1.23（标准库 net/http、go-sql-driver/mysql、modernc.org/sqlite、go-keyring；自研 RESP2 Redis 客户端）+ Vue 3 / TypeScript / Vite / Element Plus / Monaco Editor
+- 交付形态：`scripts/build.sh` 生成 `dist/querynest-<os>-<arch>` 单文件可执行程序，前端产物通过 `go:embed` 打包
+- 数据源引擎：`mysql`（MySQL / MariaDB）、`redis`（单实例 RESP2 + AUTH / ACL + 逻辑库）
+- 默认监听 `127.0.0.1` 随机端口，本地 API 需 `X-App-Token`
+
+## 文档
+
+- [AGENTS.md](AGENTS.md)：AI 工程入口（目录地图、架构与数据流、硬约束、修改配方、验证要求）
+- [README.md](README.md)：功能概览、快速开始、权限与安全摘要、已知限制
+- [docs/INDEX.md](docs/INDEX.md)：文档导航
+- [docs/architecture.md](docs/architecture.md)：架构、目录结构、数据流、SQLite 模型、权限守卫
+- [docs/api.md](docs/api.md)：本地 API 契约、错误码、权限矩阵
+- [docs/usage.md](docs/usage.md)：使用教程（SQL 工作台 / 常用语句 / Redis）
+- [docs/security-performance.md](docs/security-performance.md)：验证方法与实测结果
+- [docs/third-party-licenses.md](docs/third-party-licenses.md)：第三方依赖许可证
+- [docs/seo.md](docs/seo.md)：SEO 与 GitHub 仓库元信息
+
+## 常用命令
+
+- 测试后端：`cd backend && go test ./...`
+- 构建前端：`cd frontend && pnpm build`
+- 全量构建：`./scripts/build.sh`
+- 本地开发：`./scripts/dev.sh`
+- 端到端回归：`python3 scripts/e2e.py`

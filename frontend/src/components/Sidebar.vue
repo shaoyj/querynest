@@ -1,0 +1,845 @@
+<template>
+  <aside class="sidebar">
+    <!-- 数据源 -->
+    <section class="pane conns-pane">
+      <div class="pane-head">
+        <span class="pane-title">数据源</span>
+        <span class="count">{{ store.state.connections.length }}</span>
+        <span class="spacer"></span>
+        <button class="icon-btn" title="新建数据源分组" @click="openGroupDialog('create')">
+          <el-icon><FolderAdd /></el-icon>
+        </button>
+        <button class="icon-btn" title="新建数据源" @click="store.openConnDialog(null)">
+          <el-icon><Plus /></el-icon>
+        </button>
+      </div>
+      <div class="conn-list">
+        <template v-for="sec in connSections" :key="sec.key">
+          <div v-if="sec.group" class="group-head" @click="toggleGroup(sec.group.id)">
+            <el-icon class="chev" :class="{ open: !collapsedGroups.has(sec.group.id) }"><ArrowRight /></el-icon>
+            <span class="group-name ellipsis" :title="sec.group.name">{{ sec.group.name }}</span>
+            <span class="count">{{ sec.items.length }}</span>
+            <div class="node-actions" @click.stop>
+              <el-dropdown trigger="click" @command="(cmd: string) => onGroupCmd(cmd, sec.group!)">
+                <button class="icon-btn sm" title="分组操作"><el-icon><MoreFilled /></el-icon></button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="rename">重命名分组</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>删除分组…</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </div>
+          <template v-if="!sec.group || !collapsedGroups.has(sec.group.id)">
+            <div
+              v-for="c in sec.items"
+              :key="c.id"
+              class="conn-item"
+              :class="{ active: c.id === store.state.activeConnId, grouped: !!sec.group }"
+              @click="store.selectConnection(c.id)"
+            >
+              <span class="dot" :class="dotClass(c.id)"></span>
+              <div class="conn-main">
+                <div class="conn-name-row">
+                  <span class="conn-name ellipsis" :title="c.name">{{ c.name }}</span>
+                  <span class="tag engine-tag" :class="store.engineOf(c) === 'redis' ? 'redis' : ''">{{ store.engineOf(c) === 'redis' ? 'Redis' : 'MySQL' }}</span>
+                  <span class="tag" :class="store.modeClass(c.accessMode)">{{ store.modeLabel(c.accessMode) }}</span>
+                </div>
+                <div class="conn-sub ellipsis">{{ c.user ? c.user + '@' : '' }}{{ c.host }}:{{ c.port }}</div>
+              </div>
+              <div class="conn-actions" @click.stop>
+                <button class="icon-btn sm" title="编辑数据源" @click="store.openConnDialog(c)">
+                  <el-icon><Edit /></el-icon>
+                </button>
+                <button class="icon-btn sm" title="删除数据源" @click="removeConn(c)">
+                  <el-icon><Delete /></el-icon>
+                </button>
+              </div>
+            </div>
+          </template>
+        </template>
+        <div v-if="!store.state.connections.length" class="pane-empty">
+          <p>还没有数据源</p>
+          <button class="btn primary sm" @click="store.openConnDialog(null)">新建数据源</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Redis：键空间浏览器（独立于 MySQL 的库表树） -->
+    <RedisKeyBrowser v-if="isRedis" />
+
+    <!-- 数据库 / 表 -->
+    <section v-else class="pane dbs-pane">
+      <div class="pane-head">
+        <span class="pane-title">数据库</span>
+        <span class="count">{{ store.state.databases.length }}</span>
+        <span class="spacer"></span>
+        <button v-if="isAdmin" class="icon-btn" title="新建数据库" :disabled="!conn" @click="openCreateDb">
+          <el-icon><FolderAdd /></el-icon>
+        </button>
+        <button class="icon-btn" title="刷新" :disabled="!conn" @click="refresh">
+          <el-icon><Refresh /></el-icon>
+        </button>
+      </div>
+      <div v-if="conn" class="search-box">
+        <el-icon class="s-icon"><Search /></el-icon>
+        <input v-model="filter" placeholder="搜索数据库 / 表 / 视图" spellcheck="false" />
+        <button v-if="filter" class="clear-btn" title="清除" @click="filter = ''">×</button>
+      </div>
+      <div class="tree">
+        <div v-if="!conn" class="pane-empty">
+          <p>选择或新建一个数据源</p>
+        </div>
+        <div v-else-if="store.state.dbLoading && !store.state.databases.length" class="tree-hint">正在加载数据库…</div>
+        <div v-else-if="store.state.dbError" class="tree-hint err">{{ store.state.dbError }}</div>
+        <template v-else>
+          <template v-for="db in filteredDbs" :key="db.name">
+            <div
+              class="db-node"
+              :class="{ active: store.state.activeDb === db.name }"
+              @click="onDbClick(db.name)"
+            >
+              <el-icon class="chev" :class="{ open: isExpanded(db.name) }"><ArrowRight /></el-icon>
+              <el-icon class="db-icon"><Coin /></el-icon>
+              <span class="node-name ellipsis" :title="`${db.name}（${db.charset} / ${db.collation}）`">{{ db.name }}</span>
+              <span class="db-meta">{{ countLabel(db.name) }}</span>
+              <div class="node-actions" @click.stop>
+                <button v-if="isAdmin" class="icon-btn sm" title="新建表" @click="createTable(db.name)">
+                  <el-icon><Plus /></el-icon>
+                </button>
+                <el-dropdown trigger="click" @command="(cmd: string) => onDbCmd(cmd, db)">
+                  <button class="icon-btn sm" title="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="info">数据库信息</el-dropdown-item>
+                      <el-dropdown-item command="quick">常用语句…</el-dropdown-item>
+                      <el-dropdown-item command="refresh">刷新表列表</el-dropdown-item>
+                      <el-dropdown-item v-if="isAdmin" command="create-table">新建表</el-dropdown-item>
+                      <el-dropdown-item v-if="isAdmin" command="open-sql">在 SQL 工作台打开</el-dropdown-item>
+                      <el-dropdown-item v-if="isAdmin" command="drop" divided>删除数据库…</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+            <template v-if="isExpanded(db.name)">
+              <div v-if="store.state.objectsLoading[keyOf(db.name)]" class="tree-hint">加载表…</div>
+              <div v-else-if="store.state.objectsError[keyOf(db.name)]" class="tree-hint err">
+                {{ store.state.objectsError[keyOf(db.name)] }}
+              </div>
+              <template v-else>
+                <div
+                  v-for="t in visibleTables(db.name)"
+                  :key="t.name"
+                  class="table-node"
+                  :class="{ active: isActiveTable(db.name, t.name) }"
+                  @click="openTableData(db.name, t.name)"
+                >
+                  <el-icon class="t-icon"><View v-if="t.type === 'VIEW'" /><Grid v-else /></el-icon>
+                  <span class="node-name ellipsis" :title="tableTooltip(t)">{{ t.name }}</span>
+                  <span v-if="t.type === 'VIEW'" class="tag">视图</span>
+                  <div class="node-actions" @click.stop>
+                    <button class="icon-btn sm" title="查看表结构" @click="openStructure(db.name, t.name)">
+                      <el-icon><Setting /></el-icon>
+                    </button>
+                    <button v-if="isAdmin" class="icon-btn sm" title="删除表" @click="dropTable(db.name, t)">
+                      <el-icon><Delete /></el-icon>
+                    </button>
+                  </div>
+                </div>
+                <div v-if="!visibleTables(db.name).length" class="tree-hint">没有匹配的表</div>
+              </template>
+            </template>
+          </template>
+          <div v-if="!filteredDbs.length" class="tree-hint">没有匹配的数据库</div>
+        </template>
+      </div>
+    </section>
+
+    <!-- 数据源分组：新建 / 重命名 -->
+    <el-dialog
+      v-model="groupDialog.visible"
+      :title="groupDialog.mode === 'create' ? '新建数据源分组' : '重命名分组'"
+      width="380px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="76px" @submit.prevent @keyup.enter="submitGroup">
+        <el-form-item label="分组名称" required>
+          <el-input v-model="groupDialog.name" placeholder="例如：生产环境" maxlength="40" autofocus />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <button class="btn" @click="groupDialog.visible = false">取消</button>
+        <button class="btn primary" :disabled="groupDialog.saving" @click="submitGroup">
+          {{ groupDialog.mode === 'create' ? '创建' : '保存' }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建数据库 -->
+    <el-dialog v-model="dbDialog.visible" title="新建数据库" width="420px" append-to-body :close-on-click-modal="false">
+      <el-form label-width="88px" @submit.prevent>
+        <el-form-item label="数据库名" required>
+          <el-input v-model="dbDialog.name" placeholder="例如 app_prod" maxlength="64" autofocus />
+        </el-form-item>
+        <el-form-item label="字符集">
+          <el-select v-model="dbDialog.charset" style="width: 100%">
+            <el-option v-for="cs in charsets" :key="cs" :label="cs" :value="cs" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="排序规则">
+          <el-input v-model="dbDialog.collation" placeholder="留空使用字符集默认排序规则" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <button class="btn" @click="dbDialog.visible = false">取消</button>
+        <button class="btn primary" :disabled="dbDialog.saving" @click="submitCreateDb">创建</button>
+      </template>
+    </el-dialog>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import {
+  ArrowRight, Coin, Delete, Edit, FolderAdd, Grid, MoreFilled, Plus, Refresh, Search, Setting, View,
+} from '@element-plus/icons-vue'
+import { api } from '@/api'
+import { errorMessage } from '@/api/http'
+import * as store from '@/stores/app'
+import RedisKeyBrowser from './RedisKeyBrowser.vue'
+import type { Connection, Database, Group, Table } from '@/types'
+
+const filter = ref('')
+const expanded = ref<Set<string>>(new Set())
+const dbDialog = reactive({ visible: false, name: '', charset: 'utf8mb4', collation: '', saving: false })
+const collapsedGroups = ref<Set<string>>(new Set())
+const groupDialog = reactive({ visible: false, mode: 'create' as 'create' | 'rename', id: '', name: '', saving: false })
+const charsets = ['utf8mb4', 'utf8mb3', 'utf8', 'latin1', 'gbk', 'gb18030']
+
+const conn = computed(() => store.activeConn.value)
+const isRedis = computed(() => store.activeEngine.value === 'redis')
+const isAdmin = computed(() => !!conn.value && conn.value.accessMode === 'admin')
+const connId = computed(() => store.state.activeConnId)
+
+const keyOf = (db: string) => store.objKey(connId.value, db)
+const objectsOf = (db: string): Table[] => store.state.objects[keyOf(db)] || []
+const isExpanded = (db: string) => expanded.value.has(db) || !!filter.value.trim()
+
+const filteredDbNames = computed(() => {
+  const q = filter.value.trim().toLowerCase()
+  if (!q) return store.state.databases.filter((d) => isExpanded(d.name) || expanded.value.has(d.name))
+  return store.state.databases.filter(
+    (d) => d.name.toLowerCase().includes(q) || objectsOf(d.name).some((t) => t.name.toLowerCase().includes(q)),
+  )
+})
+const filteredDbs = computed<Database[]>(() => {
+  // 保持展示全部库（即便未展开），搜索时只显示命中的库
+  const q = filter.value.trim().toLowerCase()
+  return q ? filteredDbNames.value : store.state.databases
+})
+
+function visibleTables(db: string): Table[] {
+  const q = filter.value.trim().toLowerCase()
+  const list = objectsOf(db)
+  if (!q || db.toLowerCase().includes(q)) return list
+  return list.filter((t) => t.name.toLowerCase().includes(q))
+}
+
+function countLabel(db: string): string {
+  const list = store.state.objects[keyOf(db)]
+  if (!list) return ''
+  return String(list.length)
+}
+
+function dotClass(id: string): string {
+  const s = store.state.status[id]?.state || 'idle'
+  return s === 'ok' ? 'ok' : s === 'error' ? 'error' : s === 'loading' ? 'loading' : 'idle'
+}
+
+function tableTooltip(t: Table): string {
+  const parts = [t.name]
+  if (t.comment) parts.push(t.comment)
+  if (t.type !== 'VIEW' && t.rows) parts.push(`约 ${t.rows} 行`)
+  return parts.join(' · ')
+}
+
+function isActiveTable(db: string, table: string): boolean {
+  const t = store.activeTab.value
+  return !!t && t.connId === connId.value && t.db === db && t.table === table && (t.type === 'data' || t.type === 'structure')
+}
+
+async function onDbClick(db: string) {
+  store.setActiveDb(db)
+  if (expanded.value.has(db)) {
+    expanded.value.delete(db)
+    expanded.value = new Set(expanded.value)
+  } else {
+    expanded.value.add(db)
+    expanded.value = new Set(expanded.value)
+    await store.loadObjects(db)
+  }
+}
+
+watch(
+  () => [store.state.activeConnId, store.state.activeDb] as const,
+  async ([cid, db]) => {
+    if (db && cid && store.connEngine(cid) !== 'redis') {
+      if (!expanded.value.has(db)) {
+        expanded.value.add(db)
+        expanded.value = new Set(expanded.value)
+      }
+      await store.loadObjects(db)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => store.state.activeConnId,
+  () => {
+    expanded.value = new Set()
+    filter.value = ''
+  },
+)
+
+async function refresh() {
+  const cid = connId.value
+  if (!cid) return
+  await store.loadDatabases(cid)
+  if (store.state.activeDb) await store.refreshObjects(store.state.activeDb, cid)
+  for (const db of Array.from(expanded.value)) await store.refreshObjects(db, cid)
+  if (store.state.dbError) ElMessage.error(store.state.dbError)
+}
+
+function openTableData(db: string, table: string) {
+  store.setActiveDb(db)
+  store.openDataTab(connId.value, db, table)
+}
+
+function openStructure(db: string, table: string) {
+  store.setActiveDb(db)
+  store.openStructureTab(connId.value, db, table)
+}
+
+function createTable(db: string) {
+  store.setActiveDb(db)
+  store.openTableDialog(db)
+}
+
+function onDbCmd(cmd: string, db: Database) {
+  if (cmd === 'info') store.openDatabaseTab(connId.value, db.name)
+  else if (cmd === 'refresh') store.refreshObjects(db.name, connId.value)
+  else if (cmd === 'create-table') createTable(db.name)
+  else if (cmd === 'quick') openQuickSql(db.name)
+  else if (cmd === 'open-sql') store.openSqlTab(connId.value, db.name, `-- ${db.name}\nSHOW TABLES;`)
+  else if (cmd === 'drop') dropDatabase(db)
+}
+
+// openQuickSql 复用当前数据源已有的 SQL 标签页（无则新建）并打开常用语句面板。
+function openQuickSql(db: string) {
+  store.setActiveDb(db)
+  const existing = store.state.tabs.find((t) => t.type === 'sql' && t.connId === connId.value)
+  if (existing) {
+    existing.db = db
+    store.state.activeTabKey = existing.key
+  } else {
+    store.openSqlTab(connId.value, db)
+  }
+  store.openQuickSql('', db)
+}
+
+async function dropDatabase(db: Database) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `此操作将永久删除数据库 "${db.name}" 及其中的所有表，无法恢复。请输入数据库名以确认：`,
+      '删除数据库',
+      {
+        confirmButtonText: '永久删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        inputPlaceholder: db.name,
+        inputValidator: (v: string) => (v === db.name ? true : '输入的数据库名不一致'),
+      },
+    )
+    if (value !== db.name) return
+    await api.dropDatabase(connId.value, db.name)
+    store.closeTabsForDb(connId.value, db.name)
+    if (store.state.activeDb === db.name) store.state.activeDb = ''
+    expanded.value.delete(db.name)
+    expanded.value = new Set(expanded.value)
+    delete store.state.objects[store.objKey(connId.value, db.name)]
+    await store.loadDatabases(connId.value)
+    ElMessage.success(`已删除数据库 ${db.name}`)
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorMessage(e))
+  }
+}
+
+async function dropTable(db: string, t: Table) {
+  const kind = t.type === 'VIEW' ? '视图' : '表'
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `此操作将永久删除${kind} "${db}.${t.name}" 及其全部数据，无法恢复。请输入${kind}名以确认：`,
+      `删除${kind}`,
+      {
+        confirmButtonText: '永久删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        inputPlaceholder: t.name,
+        inputValidator: (v: string) => (v === t.name ? true : '名称不一致'),
+      },
+    )
+    if (value !== t.name) return
+    await api.dropTable(connId.value, db, t.name)
+    store.closeTabsForTable(connId.value, db, t.name)
+    await store.refreshObjects(db, connId.value)
+    store.touchTable(connId.value, db, t.name)
+    ElMessage.success(`已删除${kind} ${t.name}`)
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorMessage(e))
+  }
+}
+
+function removeConn(c: Connection) {
+  ElMessageBox.confirm(`删除数据源「${c.name}」将同时清除其已保存的密码与连接配置，是否继续？`, '删除数据源', {
+    confirmButtonText: '删除',
+    cancelButtonText: '取消',
+    type: 'warning',
+  })
+    .then(async () => {
+      await api.deleteConnection(c.id)
+      store.closeTabsByConn(c.id)
+      store.dropObjectsCache(c.id)
+      delete store.state.status[c.id]
+      await store.reloadConnections()
+      if (store.state.activeConnId === c.id) {
+        store.state.activeConnId = ''
+        store.state.databases = []
+        store.state.activeDb = ''
+        if (store.state.connections.length) await store.selectConnection(store.state.connections[0].id)
+      }
+      ElMessage.success('数据源已删除')
+    })
+    .catch((e) => {
+      if (e !== 'cancel' && e !== 'close') ElMessage.error(errorMessage(e))
+    })
+}
+
+interface ConnSection {
+  key: string
+  group: Group | null
+  items: Connection[]
+}
+
+const connSections = computed<ConnSection[]>(() => {
+  const list = store.state.connections
+  const groups = store.groupsOf('connection')
+  const groupIds = new Set(groups.map((g) => g.id))
+  const out: ConnSection[] = []
+  const ungrouped = list.filter((c) => !c.groupId || !groupIds.has(c.groupId))
+  if (ungrouped.length) out.push({ key: '__ungrouped__', group: null, items: ungrouped })
+  for (const g of groups) {
+    out.push({ key: g.id, group: g, items: list.filter((c) => c.groupId === g.id) })
+  }
+  return out
+})
+
+function toggleGroup(id: string) {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  collapsedGroups.value = next
+}
+
+function openGroupDialog(mode: 'create' | 'rename', g?: Group) {
+  groupDialog.mode = mode
+  groupDialog.id = g?.id || ''
+  groupDialog.name = g?.name || ''
+  groupDialog.visible = true
+}
+
+async function submitGroup() {
+  const name = groupDialog.name.trim()
+  if (!name) {
+    ElMessage.warning('请输入分组名称')
+    return
+  }
+  groupDialog.saving = true
+  try {
+    if (groupDialog.mode === 'create') {
+      await store.createGroup('connection', name)
+      ElMessage.success(`分组「${name}」已创建`)
+    } else {
+      await store.renameGroup(groupDialog.id, name)
+      ElMessage.success('分组已重命名')
+    }
+    groupDialog.visible = false
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    groupDialog.saving = false
+  }
+}
+
+async function onGroupCmd(cmd: string, g: Group) {
+  if (cmd === 'rename') {
+    openGroupDialog('rename', g)
+    return
+  }
+  if (cmd === 'delete') {
+    try {
+      await ElMessageBox.confirm(
+        `删除分组「${g.name}」后，组内数据源将变为未分组（数据源不会被删除），是否继续？`,
+        '删除分组',
+        { confirmButtonText: '删除分组', cancelButtonText: '取消', type: 'warning' },
+      )
+      await store.deleteGroup(g.id)
+      ElMessage.success('分组已删除')
+    } catch (e) {
+      if (e !== 'cancel' && e !== 'close') ElMessage.error(errorMessage(e))
+    }
+  }
+}
+
+function openCreateDb() {
+  dbDialog.name = ''
+  dbDialog.charset = 'utf8mb4'
+  dbDialog.collation = ''
+  dbDialog.visible = true
+}
+
+async function submitCreateDb() {
+  const name = dbDialog.name.trim()
+  if (!name) {
+    ElMessage.warning('请输入数据库名')
+    return
+  }
+  dbDialog.saving = true
+  try {
+    await api.createDatabase(connId.value, name, dbDialog.charset, dbDialog.collation.trim())
+    dbDialog.visible = false
+    await store.loadDatabases(connId.value)
+    ElMessage.success(`数据库 ${name} 已创建`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    dbDialog.saving = false
+  }
+}
+</script>
+
+<style scoped>
+.sidebar {
+  width: var(--sidebar-w);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-2);
+  border-right: 1px solid var(--border);
+  min-height: 0;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.conns-pane {
+  flex: none;
+  max-height: 42%;
+  border-bottom: 1px solid var(--border);
+}
+.dbs-pane {
+  flex: 1;
+}
+.pane-head {
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 12px;
+}
+.pane-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  color: var(--text-2);
+  text-transform: uppercase;
+}
+.count {
+  font-size: 11px;
+  color: var(--text-3);
+  background: var(--panel-3);
+  border-radius: 8px;
+  padding: 0 6px;
+  line-height: 16px;
+}
+.conn-list {
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  min-height: 0;
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 4px 6px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: var(--radius);
+}
+.group-head:hover {
+  background: var(--panel-3);
+}
+.group-head .chev {
+  font-size: 11px;
+  transition: transform 0.12s;
+  color: var(--text-3);
+}
+.group-head .chev.open {
+  transform: rotate(90deg);
+}
+.group-head .group-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 160px;
+}
+.group-head:hover .node-actions {
+  display: flex;
+}
+.conn-item.grouped {
+  padding-left: 20px;
+}
+.conn-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 6px 7px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  border: 1px solid transparent;
+  position: relative;
+}
+.conn-item:hover {
+  background: var(--panel-3);
+}
+.conn-item.active {
+  background: var(--panel);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.conn-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-3);
+}
+.dot.ok {
+  background: var(--success);
+}
+.dot.error {
+  background: var(--danger);
+}
+.dot.loading {
+  background: var(--warning);
+}
+.conn-main {
+  flex: 1;
+  min-width: 0;
+}
+.conn-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.conn-name {
+  font-weight: 550;
+  font-size: 12.5px;
+  flex: 0 1 auto;
+}
+.conn-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 1px;
+  font-family: var(--font-mono);
+}
+.conn-actions,
+.node-actions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+.conn-item:hover .conn-actions,
+.conn-item.active .conn-actions,
+.db-node:hover .node-actions,
+.table-node:hover .node-actions {
+  display: flex;
+}
+.conn-item:hover .conn-sub,
+.table-node:hover .tag,
+.db-node:hover .db-meta {
+  display: none;
+}
+.icon-btn.sm {
+  width: 22px;
+  height: 22px;
+}
+.icon-btn.sm .el-icon {
+  font-size: 13px;
+}
+.pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 12px;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+.pane-empty p {
+  margin: 0;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 8px;
+  padding: 0 8px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  flex: none;
+}
+.search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.search-box .s-icon {
+  font-size: 13px;
+  color: var(--text-3);
+  flex: none;
+}
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.search-box .clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 6px 12px;
+  min-height: 0;
+}
+.tree-hint {
+  padding: 6px 12px 6px 30px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.tree-hint.err {
+  color: var(--danger);
+  white-space: normal;
+  word-break: break-all;
+}
+.db-node,
+.table-node {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px 0 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.db-node:hover,
+.table-node:hover {
+  background: var(--panel-3);
+}
+.db-node.active {
+  color: var(--accent);
+}
+.table-node {
+  padding-left: 24px;
+}
+.table-node.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+.chev {
+  font-size: 11px;
+  color: var(--text-3);
+  transition: transform 0.12s;
+  flex: none;
+}
+.chev.open {
+  transform: rotate(90deg);
+}
+.db-icon {
+  font-size: 14px;
+  color: var(--text-2);
+  flex: none;
+}
+.db-node.active .db-icon {
+  color: var(--accent);
+}
+.t-icon {
+  font-size: 13px;
+  color: var(--text-3);
+  flex: none;
+}
+.table-node.active .t-icon {
+  color: var(--accent);
+}
+.node-name {
+  flex: 1;
+  min-width: 0;
+}
+.db-meta {
+  font-size: 11px;
+  color: var(--text-3);
+  flex: none;
+}
+.table-node .tag {
+  height: 16px;
+  line-height: 16px;
+  font-size: 10.5px;
+  padding: 0 4px;
+  flex: none;
+}
+</style>

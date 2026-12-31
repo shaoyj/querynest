@@ -1,0 +1,862 @@
+<template>
+  <div class="tab-page data-tab">
+    <header class="page-head">
+      <div class="head-row">
+        <span class="page-title">
+          <el-icon><Grid /></el-icon>
+          <span class="mono">{{ tab.table }}</span>
+        </span>
+        <span v-if="structure" class="head-meta ellipsis">
+          {{ structure.columns.length }} 个字段
+          <template v-if="structure.engine"> · {{ structure.engine }}</template>
+          <template v-if="structure.comment"> · {{ structure.comment }}</template>
+        </span>
+        <span class="spacer"></span>
+        <button class="btn sm" title="刷新数据与表结构" :disabled="loading" @click="reloadAll">
+          <el-icon><Refresh /></el-icon>刷新
+        </button>
+        <button class="btn sm" title="查看表结构" @click="openStructure">
+          <el-icon><Setting /></el-icon>结构
+        </button>
+      </div>
+      <div class="tool-row">
+        <div class="tool-group">
+          <button class="btn sm primary" :disabled="!writable || !fields.length" title="新增记录" @click="openInsert">
+            <el-icon><Plus /></el-icon>新增记录
+          </button>
+          <button class="btn sm" :disabled="!writable || !canCopy" title="复制选中的记录（排除自增主键）" @click="duplicateRow">
+            <el-icon><CopyDocument /></el-icon>复制记录
+          </button>
+          <button
+            class="btn sm danger"
+            :disabled="!writable || !selected.length"
+            title="删除选中的记录"
+            @click="deleteSelected"
+          >
+            <el-icon><Delete /></el-icon>删除{{ selected.length ? ` (${selected.length})` : '' }}
+          </button>
+          <span class="tool-sep"></span>
+          <button class="btn sm" :disabled="!activeCell" title="复制当前选中的单元格（Ctrl/⌘+C）" @click="copyActiveCell">
+            <el-icon><DocumentCopy /></el-icon>复制单元格
+          </button>
+          <button class="btn sm" :disabled="!rowCount" title="双击行可查看/编辑记录" @click="openActiveRow">
+            <el-icon><View /></el-icon>{{ writable ? '编辑记录' : '查看详情' }}
+          </button>
+        </div>
+        <span class="spacer"></span>
+        <div class="tool-group">
+          <div class="search-inline">
+            <el-icon><Search /></el-icon>
+            <input
+              v-model="searchInput"
+              placeholder="搜索字符字段…"
+              spellcheck="false"
+              @input="onSearchInput"
+              @keyup.enter="applySearchNow"
+            />
+            <button v-if="searchInput" class="clear-btn" title="清除搜索" @click="clearSearch">×</button>
+          </div>
+          <el-popover v-model:visible="filterPop" placement="bottom-end" :width="500" trigger="click" @show="syncDraftFilters">
+            <template #reference>
+              <button class="btn sm" :class="{ 'has-filter': filters.length }" title="按字段添加筛选条件">
+                <el-icon><Filter /></el-icon>筛选{{ filters.length ? ` (${filters.length})` : '' }}
+              </button>
+            </template>
+            <div class="filter-panel">
+              <div v-if="!draftFilters.length" class="filter-empty">还没有筛选条件，点击下方「添加条件」。</div>
+              <div v-for="(f, i) in draftFilters" :key="i" class="f-row">
+                <el-select v-model="f.column" size="small" filterable placeholder="字段" style="width: 128px">
+                  <el-option v-for="c in filterColumns" :key="c.name" :label="c.name" :value="c.name" />
+                </el-select>
+                <el-select v-model="f.op" size="small" style="width: 112px">
+                  <el-option v-for="o in OPS" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <template v-if="f.op !== 'is null' && f.op !== 'is not null'">
+                  <el-input v-model="f.value" size="small" placeholder="值" style="width: 98px" @keyup.enter="applyFilters" />
+                  <el-input
+                    v-if="f.op === 'between'"
+                    v-model="f.value2"
+                    size="small"
+                    placeholder="上限"
+                    style="width: 70px"
+                    @keyup.enter="applyFilters"
+                  />
+                </template>
+                <span class="spacer"></span>
+                <button class="icon-btn sm" title="移除条件" @click="draftFilters.splice(i, 1)">
+                  <el-icon><Close /></el-icon>
+                </button>
+              </div>
+              <div class="f-actions">
+                <button class="btn sm" @click="addDraftFilter"><el-icon><Plus /></el-icon>添加条件</button>
+                <span class="spacer"></span>
+                <button class="btn sm" @click="draftFilters = []">清空</button>
+                <button class="btn sm primary" @click="applyFilters">应用筛选</button>
+              </div>
+              <div class="filter-hint">多个条件之间为 AND 关系；IN 的值用逗号分隔，可用引号包裹含逗号的值。</div>
+            </div>
+          </el-popover>
+          <button class="btn sm" :disabled="exporting || !fields.length" title="按当前筛选/排序导出全部匹配数据" @click="exportCsv">
+            <el-icon><Download /></el-icon>{{ exporting ? '导出中…' : '导出 CSV' }}
+          </button>
+          <button class="btn sm" title="查看当前分页查询对应的 SQL" @click="showSqlPreview">
+            <el-icon><Document /></el-icon>SQL
+          </button>
+        </div>
+      </div>
+      <div v-if="filters.length || sort" class="chips-row">
+        <span v-for="(f, i) in filters" :key="i" class="chip">
+          <span class="mono">{{ f.column }}</span>
+          <span class="op">{{ opLabel(f.op) }}</span>
+          <span v-if="f.op !== 'is null' && f.op !== 'is not null'" class="mono">{{ f.value }}{{ f.op === 'between' ? ' ~ ' + f.value2 : '' }}</span>
+          <button title="移除该条件" @click="removeFilter(i)">×</button>
+        </span>
+        <span v-if="sort" class="chip accent">
+          排序 <span class="mono">{{ sort.column }} {{ sort.desc ? '↓' : '↑' }}</span>
+          <button title="取消排序" @click="clearSort">×</button>
+        </span>
+        <button class="link-btn" @click="clearAllFilters">清空全部条件</button>
+      </div>
+    </header>
+
+    <div v-if="structure && !structure.primaryKey.length && !error" class="banner warning inline-banner">
+      <el-icon><Warning /></el-icon>
+      <span>该表没有主键：修改与删除会按整行所有字段匹配，并在事务中校验仅影响 1 行；如存在完全重复的行请谨慎操作。</span>
+    </div>
+    <div v-if="!writable && !error" class="banner accent inline-banner">
+      <el-icon><Lock /></el-icon>
+      <span>当前数据源为只读模式：仅可浏览与导出数据，新增 / 修改 / 删除操作已禁用（服务端同样会拒绝）。</span>
+    </div>
+    <div v-if="error" class="banner danger inline-banner">
+      <el-icon><CircleClose /></el-icon>
+      <span class="err-text">{{ error }}</span>
+      <button class="link-btn" @click="reloadAll">重试</button>
+    </div>
+
+    <div class="grid-wrap">
+      <DataGrid
+        v-model:selected="selected"
+        v-model:active-cell="activeCell"
+        :columns="gridCols"
+        :rows="rows"
+        selectable
+        sortable
+        :index-offset="(page - 1) * pageSize"
+        :sort-key="sort?.column || ''"
+        :sort-desc="!!sort?.desc"
+        @header-click="onHeaderClick"
+        @cell-dblclick="onCellDblclick"
+        @copied="onCopied"
+      >
+        <template #empty>{{ loading ? '加载中…' : '没有符合条件的数据' }}</template>
+      </DataGrid>
+      <div v-if="loading" class="grid-mask"><span class="spinner"></span>加载中…</div>
+    </div>
+
+    <footer class="pager">
+      <span class="pager-info">
+        共 <b>{{ data?.total ?? 0 }}</b> 行
+        <template v-if="data"> · 本页 {{ rows.length }} 行 · 查询耗时 {{ formatDuration(data.elapsedMs) }}</template>
+      </span>
+      <span class="spacer"></span>
+      <span class="pager-ctrl">
+        每页
+        <el-select :model-value="pageSize" size="small" style="width: 78px" @change="onPageSizeChange">
+          <el-option v-for="n in [50, 100, 200, 500]" :key="n" :label="String(n)" :value="n" />
+        </el-select>
+        <button class="icon-btn" title="上一页" :disabled="page <= 1 || loading" @click="goPage(page - 1)">
+          <el-icon><ArrowLeft /></el-icon>
+        </button>
+        <span class="page-no">{{ page }} / {{ totalPages }}</span>
+        <button class="icon-btn" title="下一页" :disabled="page >= totalPages || loading" @click="goPage(page + 1)">
+          <el-icon><ArrowRight /></el-icon>
+        </button>
+        <span class="jump">
+          跳至
+          <input v-model="jumpInput" class="jump-input" inputmode="numeric" @keyup.enter="jumpTo" />
+          页
+        </span>
+      </span>
+    </footer>
+
+    <RowDialog
+      v-model="rowDialog.visible"
+      :mode="rowDialog.mode"
+      :conn-id="tab.connId"
+      :db="tab.db"
+      :table="tab.table || ''"
+      :fields="fields"
+      :row="rowDialog.row"
+      :primary-key="structure?.primaryKey || []"
+      @saved="onRowSaved"
+    />
+
+    <el-dialog v-model="sqlDialog.visible" title="当前查询 SQL 预览" width="720px" append-to-body>
+      <pre class="sql-preview"><code>{{ sqlDialog.text }}</code></pre>
+      <div class="sql-note">说明：服务端实际执行使用参数化查询（值不会拼接进 SQL）；分页数据单次最多读取 500 行。</div>
+      <template #footer>
+        <button class="btn" @click="sqlDialog.visible = false">关闭</button>
+        <button class="btn primary" @click="copySql"><el-icon><DocumentCopy /></el-icon>复制 SQL</button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+import {
+  ArrowLeft, ArrowRight, CircleClose, Close, CopyDocument, Delete, Document, DocumentCopy, Download,
+  Filter, Grid, Lock, Plus, Refresh, Search, Setting, View, Warning,
+} from '@element-plus/icons-vue'
+import { api } from '@/api'
+import { errorMessage } from '@/api/http'
+import * as store from '@/stores/app'
+import DataGrid, { type GridColumn } from './DataGrid.vue'
+import RowDialog from './RowDialog.vue'
+import { cellText, copyText, downloadBlob, fieldSpecFromColumn, formatDuration, quoteIdent, rowToObject } from '@/utils/format'
+import type { Filter as RowFilter, RowsResult, Sort, Tab, TableStructure, FieldSpec, CellValue } from '@/types'
+
+const props = defineProps<{ tab: Tab }>()
+const connId = computed(() => props.tab.connId)
+const db = computed(() => props.tab.db)
+const table = computed(() => props.tab.table || '')
+const revKey = computed(() => store.tableKey(connId.value, db.value, table.value))
+
+const OPS = [
+  { value: '=', label: '等于 =' },
+  { value: '!=', label: '不等于 !=' },
+  { value: '>', label: '大于 >' },
+  { value: '>=', label: '大于等于 >=' },
+  { value: '<', label: '小于 <' },
+  { value: '<=', label: '小于等于 <=' },
+  { value: 'like', label: '包含 LIKE' },
+  { value: 'not like', label: '不包含 NOT LIKE' },
+  { value: 'in', label: '在列表中 IN' },
+  { value: 'not in', label: '不在列表中 NOT IN' },
+  { value: 'between', label: '区间 BETWEEN' },
+  { value: 'is null', label: '为 NULL' },
+  { value: 'is not null', label: '不为 NULL' },
+]
+const opLabel = (v: string) => OPS.find((o) => o.value === v)?.label.split(' ').slice(1).join(' ') || v
+
+const loading = ref(false)
+const error = ref('')
+const data = ref<RowsResult | null>(null)
+const structure = ref<TableStructure | null>(null)
+const fields = ref<FieldSpec[]>([])
+const page = ref(1)
+const pageSize = ref(100)
+const searchInput = ref('')
+const appliedSearch = ref('')
+const filters = ref<RowFilter[]>([])
+const sort = ref<Sort | null>(null)
+const selected = ref<number[]>([])
+const activeCell = ref<{ r: number; c: number } | null>(null)
+const exporting = ref(false)
+const jumpInput = ref('')
+const lastRev = ref(-1)
+let reqSeq = 0
+let searchTimer: number | undefined
+
+const writable = computed(() => store.canWrite(connId.value))
+
+const rows = computed<CellValue[][]>(() => data.value?.rows || [])
+const rowCount = computed(() => rows.value.length)
+const totalPages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / pageSize.value)))
+const gridCols = computed<GridColumn[]>(() => {
+  const cols = data.value?.columns || []
+  return cols.map((c, i) => {
+    const t = c.type.toUpperCase()
+    const numeric = /INT|DECIMAL|NUMERIC|FLOAT|DOUBLE|REAL|YEAR/.test(t)
+    return { key: `${c.name}__${i}`, label: c.name, index: i, kind: numeric ? 'number' as const : 'string' as const }
+  })
+})
+const filterColumns = computed(() => (structure.value?.columns || []).map((c) => ({ name: c.name, type: c.type })))
+const canCopy = computed(() => selected.value.length > 0 || !!activeCell.value)
+
+const rowDialog = reactive({ visible: false, mode: 'view' as 'insert' | 'edit' | 'view', row: null as Record<string, unknown> | null })
+const sqlDialog = reactive({ visible: false, text: '' })
+const filterPop = ref(false)
+const draftFilters = ref<RowFilter[]>([])
+
+function syncDraftFilters() {
+  draftFilters.value = filters.value.map((f) => ({ ...f }))
+}
+function addDraftFilter() {
+  draftFilters.value.push({ column: filterColumns.value[0]?.name || '', op: '=', value: '', value2: '' })
+}
+function applyFilters() {
+  const cleaned: RowFilter[] = []
+  for (const f of draftFilters.value) {
+    if (!f.column) continue
+    const noVal = f.op === 'is null' || f.op === 'is not null'
+    if (!noVal && !f.value.trim() && f.op !== 'between') {
+      ElMessage.warning(`请填写字段 ${f.column} 的筛选值`)
+      return
+    }
+    if (f.op === 'between' && (!f.value.trim() || !(f.value2 || '').trim())) {
+      ElMessage.warning(`请填写字段 ${f.column} 的区间上下限`)
+      return
+    }
+    cleaned.push({ ...f })
+  }
+  filters.value = cleaned
+  filterPop.value = false
+  reload(1)
+}
+function removeFilter(i: number) {
+  filters.value.splice(i, 1)
+  reload(1)
+}
+function clearAllFilters() {
+  filters.value = []
+  sort.value = null
+  searchInput.value = ''
+  appliedSearch.value = ''
+  reload(1)
+}
+
+async function loadStructure() {
+  try {
+    const st = await api.structure(connId.value, db.value, table.value)
+    structure.value = st
+    fields.value = st.columns.map(fieldSpecFromColumn)
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+}
+
+async function loadRows() {
+  const seq = ++reqSeq
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await api.queryRows(connId.value, db.value, table.value, {
+      filters: filters.value,
+      search: appliedSearch.value,
+      sort: sort.value ? [sort.value] : [],
+      page: page.value,
+      pageSize: pageSize.value,
+    })
+    if (seq !== reqSeq) return
+    data.value = res
+    selected.value = []
+    activeCell.value = null
+    if (page.value > 1 && res.rows.length === 0 && res.total > 0) {
+      page.value = Math.max(1, Math.ceil(res.total / pageSize.value))
+      await loadRows()
+      return
+    }
+  } catch (e) {
+    if (seq === reqSeq) error.value = errorMessage(e)
+  } finally {
+    if (seq === reqSeq) {
+      loading.value = false
+      lastRev.value = store.state.tableRev[revKey.value] || 0
+    }
+  }
+}
+
+async function reload(p = page.value) {
+  page.value = p
+  await loadRows()
+}
+
+async function reloadAll() {
+  await Promise.all([loadStructure(), loadRows()])
+}
+
+function goPage(p: number) {
+  if (p < 1 || p > totalPages.value) return
+  reload(p)
+}
+function jumpTo() {
+  const n = Number(jumpInput.value)
+  if (Number.isInteger(n) && n >= 1) goPage(Math.min(n, totalPages.value))
+  jumpInput.value = ''
+}
+function onPageSizeChange(n: number) {
+  pageSize.value = n
+  reload(1)
+}
+
+function onSearchInput() {
+  window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    appliedSearch.value = searchInput.value.trim()
+    reload(1)
+  }, 380)
+}
+function applySearchNow() {
+  window.clearTimeout(searchTimer)
+  appliedSearch.value = searchInput.value.trim()
+  reload(1)
+}
+function clearSearch() {
+  searchInput.value = ''
+  appliedSearch.value = ''
+  window.clearTimeout(searchTimer)
+  reload(1)
+}
+
+function onHeaderClick(ci: number) {
+  const col = data.value?.columns?.[ci]
+  if (!col) return
+  if (!sort.value || sort.value.column !== col.name) sort.value = { column: col.name, desc: false }
+  else if (!sort.value.desc) sort.value = { column: col.name, desc: true }
+  else sort.value = null
+  reload(1)
+}
+function clearSort() {
+  sort.value = null
+  reload(1)
+}
+
+function onCopied() {
+  ElMessage.success('已复制单元格内容')
+}
+
+async function copyActiveCell() {
+  const act = activeCell.value
+  const row = act ? rows.value[act.r] : null
+  if (!act || !row) return
+  const ok = await copyText(cellText(row[act.c] as never))
+  if (ok) ElMessage.success('已复制单元格内容')
+  else ElMessage.error('复制失败，请检查剪贴板权限')
+}
+
+function rowObjectAt(r: number): Record<string, unknown> | null {
+  const cols = data.value?.columns
+  const row = rows.value[r]
+  if (!cols || !row) return null
+  return rowToObject(cols, row)
+}
+
+function openInsert() {
+  rowDialog.mode = 'insert'
+  rowDialog.row = null
+  rowDialog.visible = true
+}
+function openRowAt(r: number) {
+  const obj = rowObjectAt(r)
+  if (!obj) return
+  rowDialog.mode = writable.value ? 'edit' : 'view'
+  rowDialog.row = obj
+  rowDialog.visible = true
+}
+function openActiveRow() {
+  const r = activeCell.value?.r ?? selected.value[0]
+  if (r === undefined) {
+    ElMessage.info('请先点击一行或勾选记录')
+    return
+  }
+  openRowAt(r)
+}
+function onCellDblclick(r: number) {
+  openRowAt(r)
+}
+function onRowSaved() {
+  reload()
+}
+
+async function duplicateRow() {
+  const r = selected.value.length ? selected.value[0] : activeCell.value?.r
+  if (r === undefined) return
+  const obj = rowObjectAt(r)
+  if (!obj) return
+  try {
+    const res = await api.duplicateRow(connId.value, db.value, table.value, obj)
+    ElMessage.success(`已复制记录${res.lastInsertId ? `（新主键 ${res.lastInsertId}）` : ''}，新记录位于表中对应位置`)
+    reload()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
+async function deleteSelected() {
+  if (!selected.value.length) return
+  const objs = selected.value.map((r) => rowObjectAt(r)).filter(Boolean) as Record<string, unknown>[]
+  if (!objs.length) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${objs.length} 条记录吗？此操作不可撤销。` +
+        (structure.value?.primaryKey.length ? '' : '（无主键表将按整行字段匹配，且每条必须恰好匹配 1 行）'),
+      '删除记录',
+      { confirmButtonText: `删除 ${objs.length} 条`, cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const res = await api.deleteRows(connId.value, db.value, table.value, objs)
+    ElMessage.success(`已删除 ${res.deleted} 条记录`)
+    reload()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
+async function exportCsv() {
+  exporting.value = true
+  try {
+    const { blob, filename } = await api.exportRows(connId.value, db.value, table.value, {
+      filters: filters.value,
+      search: appliedSearch.value,
+      sort: sort.value ? [sort.value] : [],
+    })
+    downloadBlob(filename, blob)
+    ElMessage.success('CSV 已开始下载（单次最多导出 50 万行）')
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    exporting.value = false
+  }
+}
+
+function showSqlPreview() {
+  const lines: string[] = []
+  lines.push('SELECT *')
+  lines.push(`FROM ${quoteIdent(db.value)}.${quoteIdent(table.value)}`)
+  const conds: string[] = []
+  for (const f of filters.value) {
+    const col = quoteIdent(f.column)
+    if (f.op === 'is null' || f.op === 'is not null') conds.push(`${col} ${f.op.toUpperCase()}`)
+    else if (f.op === 'in' || f.op === 'not in') {
+      const vals = f.value.split(',').map((s) => `'${s.trim().replace(/'/g, "''")}'`).join(', ')
+      conds.push(`${col} ${f.op.toUpperCase()} (${vals})`)
+    } else if (f.op === 'between') conds.push(`${col} BETWEEN '${f.value}' AND '${f.value2 || ''}'`)
+    else if (f.op === 'like' || f.op === 'not like') conds.push(`${col} ${f.op.toUpperCase()} '%${f.value}%'`)
+    else conds.push(`${col} ${f.op} '${f.value.replace(/'/g, "''")}'`)
+  }
+  if (appliedSearch.value) {
+    const charCols = (structure.value?.columns || []).filter((c) =>
+      ['char', 'varchar', 'text', 'tinytext', 'mediumtext', 'longtext', 'enum', 'set', 'json', 'date', 'datetime', 'timestamp', 'time', 'year'].includes(c.dataType.toLowerCase()),
+    )
+    if (charCols.length) conds.push('(' + charCols.map((c) => `${quoteIdent(c.name)} LIKE '%${appliedSearch.value}%'`).join(' OR ') + ')')
+  }
+  if (conds.length) lines.push('WHERE ' + conds.join('\n  AND '))
+  if (sort.value) lines.push(`ORDER BY ${quoteIdent(sort.value.column)} ${sort.value.desc ? 'DESC' : 'ASC'}`)
+  else if (structure.value?.primaryKey.length) lines.push('ORDER BY ' + structure.value.primaryKey.map((c) => `${quoteIdent(c)} ASC`).join(', '))
+  lines.push(`LIMIT ${pageSize.value} OFFSET ${(page.value - 1) * pageSize.value}`)
+  sqlDialog.text = lines.join('\n') + ';'
+  sqlDialog.visible = true
+}
+
+async function copySql() {
+  if (await copyText(sqlDialog.text)) ElMessage.success('SQL 已复制')
+}
+
+function openStructure() {
+  store.openStructureTab(connId.value, db.value, table.value)
+}
+
+onMounted(async () => {
+  await loadStructure()
+  await loadRows()
+})
+
+onActivated(async () => {
+  const cur = store.state.tableRev[revKey.value] || 0
+  if (cur !== lastRev.value) {
+    await reloadAll()
+  }
+})
+
+watch(
+  () => [props.tab.connId, props.tab.db, props.tab.table],
+  () => reloadAll(),
+)
+</script>
+
+<style scoped>
+.tab-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--panel);
+}
+.page-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.page-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 13.5px;
+  flex: none;
+}
+.page-title .el-icon {
+  color: var(--accent);
+  font-size: 15px;
+}
+.head-meta {
+  font-size: 12px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tool-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.tool-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 3px;
+}
+.search-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  width: 210px;
+}
+.search-inline:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.search-inline .el-icon {
+  font-size: 13px;
+  color: var(--text-3);
+  flex: none;
+}
+.search-inline input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.btn.has-filter {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.chips-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  border-radius: 5px;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-2);
+  max-width: 100%;
+}
+.chip .op {
+  color: var(--text-3);
+}
+.chip.accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  opacity: 0.7;
+}
+.chip button:hover {
+  opacity: 1;
+}
+.link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 11.5px;
+  padding: 0 2px;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.inline-banner {
+  flex: none;
+  margin: 6px 10px 0;
+}
+.err-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-width: 0;
+}
+.grid-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.grid-mask {
+  position: absolute;
+  top: 34px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  color: var(--text-2);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.pager-info b {
+  color: var(--text);
+  font-weight: 600;
+}
+.pager-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.page-no {
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+  min-width: 54px;
+  text-align: center;
+}
+.jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  color: var(--text-3);
+}
+.jump-input {
+  width: 42px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: center;
+  outline: none;
+  font-size: 12px;
+}
+.jump-input:focus {
+  border-color: var(--accent);
+}
+.filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.filter-empty {
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 4px 2px;
+}
+.f-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.f-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.filter-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.5;
+  margin-top: 2px;
+}
+.sql-preview {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 46vh;
+  overflow: auto;
+}
+.sql-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+</style>

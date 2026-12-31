@@ -1,0 +1,17 @@
+---
+description: QueryNest 项目工程规则（MySQL/MariaDB/Redis 本地数据库管理工具）
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# QueryNest 工程规则
+
+完整指南见根目录 `AGENTS.md`。核心约束：
+
+- 最小改动、根因修复；不做无关重构，不新增抽象层与第三方依赖。
+- 权限校验在 Go 层：SQL 用 `internal/guard`，Redis 用 `internal/redisx.Check`；新增 Redis 命令必须同步 `readCmds/writeCmds/adminCmds` 与 `redisx_test.go`。
+- 前端不用 `v-html`；中文界面文案；图标显式 import `@element-plus/icons-vue`。
+- 密码只经 `internal/secret` 存取，不落库、不进日志、不返回前端。
+- SQLite 结构变更同步 `schema` / `migrateColumns` / `connCols` / `scanConnections` / `SaveConnection` / `store_test.go`。
+- 改前端后先 `cd frontend && pnpm build` 再构建 Go；API 变更同步 `docs/api.md`，新文档登记 `docs/INDEX.md`。
+- 交付前执行 `cd backend && go test ./...` 与 `cd frontend && pnpm build`，并以真实数据库 / 浏览器验证。

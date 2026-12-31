@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+# 项目主页（GitHub 仓库）由搜索引擎正常抓取；本地 QueryNest 实例仅监听 127.0.0.1，无需被收录。

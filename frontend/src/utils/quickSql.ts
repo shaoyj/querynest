@@ -1,0 +1,937 @@
+// 内置常用 SQL 模板注册表：每个模板声明参数表单、SQL 生成逻辑与所需权限。
+// 新增模板只需在这里追加一条定义，面板会自动渲染分类、表单与实时 SQL 预览。
+
+export type QuickSqlCategoryId = 'account' | 'database' | 'table' | 'diagnose'
+export type QuickSqlRequire = 'read' | 'normal' | 'admin'
+export type QuickSqlFieldType = 'text' | 'password' | 'select' | 'multiselect' | 'textarea' | 'switch'
+export type QuickSqlValues = Record<string, string | string[] | boolean>
+
+export interface QuickSqlOption {
+  label: string
+  value: string
+}
+
+export interface QuickSqlField {
+  key: string
+  label: string
+  type?: QuickSqlFieldType
+  placeholder?: string
+  hint?: string
+  required?: boolean
+  /** 独占整行（默认短字段两列排布） */
+  wide?: boolean
+  /** 密码字段生成「重新生成」按钮 */
+  regen?: boolean
+  default?: string | string[] | boolean | ((ctx: QuickSqlContext) => string | string[] | boolean)
+  options?: QuickSqlOption[]
+  /** 返回非空字符串表示校验失败原因 */
+  validate?: (value: string, values: QuickSqlValues) => string
+}
+
+export interface QuickSqlContext {
+  /** 当前上下文数据库（来自 SQL 标签页或侧栏选中库） */
+  db: string
+}
+
+export interface QuickSqlTemplate {
+  id: string
+  category: QuickSqlCategoryId
+  title: string
+  desc: string
+  icon: string
+  requires: QuickSqlRequire
+  /** 只读模板（SHOW / SELECT），执行后无需刷新架构 */
+  readonly?: boolean
+  /** 破坏性模板，执行前需要二次确认 */
+  danger?: boolean
+  keywords?: string
+  fields: QuickSqlField[]
+  build: (v: QuickSqlValues, ctx: QuickSqlContext) => string
+}
+
+export interface QuickSqlCategory {
+  id: QuickSqlCategoryId
+  title: string
+  desc: string
+  icon: string
+}
+
+export const QUICK_SQL_CATEGORIES: QuickSqlCategory[] = [
+  { id: 'account', title: '账号与权限', desc: '建账号、授权、改密与回收权限', icon: 'Key' },
+  { id: 'database', title: '数据库', desc: '新建、调整字符集与删除数据库', icon: 'Coin' },
+  { id: 'table', title: '表与结构', desc: '建表、加字段、加索引与清理表', icon: 'Grid' },
+  { id: 'diagnose', title: '诊断与查询', desc: '表体积、连接进程与服务器状态', icon: 'Odometer' },
+]
+
+export const REQUIRE_LABEL: Record<QuickSqlRequire, string> = {
+  read: '只读可用',
+  normal: '普通模式',
+  admin: '仅管理模式',
+}
+
+// ---------- SQL 字面量辅助 ----------
+
+export function quoteIdent(name: string): string {
+  return '`' + name.replace(/`/g, '``') + '`'
+}
+
+export function quoteStr(value: string): string {
+  return "'" + value.replace(/\\/g, '\\\\').replace(/'/g, "''") + "'"
+}
+
+function sv(v: QuickSqlValues, key: string): string {
+  const raw = v[key]
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function arr(v: QuickSqlValues, key: string): string[] {
+  const raw = v[key]
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+}
+
+export function randomPassword(len = 14): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*'
+  const buf = new Uint32Array(len)
+  crypto.getRandomValues(buf)
+  return Array.from(buf, (n) => chars[n % chars.length]).join('')
+}
+
+// ---------- 参数校验 ----------
+
+function identRule(label: string) {
+  return (value: string): string => {
+    const t = value.trim()
+    if (!t) return `请输入${label}`
+    if (t.length > 64) return `${label}不能超过 64 个字符`
+    if (/[\u0000-\u001f]/.test(t)) return `${label}不能包含控制字符`
+    return ''
+  }
+}
+
+function accountRule(label: string) {
+  return (value: string): string => {
+    const t = value.trim()
+    if (!t) return `请输入${label}`
+    if (t.length > 32) return `${label}不能超过 32 个字符`
+    if (/\s/.test(t)) return `${label}不能包含空白字符`
+    return ''
+  }
+}
+
+function pwdRule(value: string): string {
+  if (!value) return '请输入密码'
+  if (value.length < 6) return '密码至少 6 位'
+  if (value.length > 128) return '密码不能超过 128 个字符'
+  return ''
+}
+
+export function initialValues(tpl: QuickSqlTemplate, ctx: QuickSqlContext): QuickSqlValues {
+  const values: QuickSqlValues = {}
+  for (const f of tpl.fields) {
+    if (typeof f.default === 'function') {
+      const d = f.default(ctx)
+      values[f.key] = Array.isArray(d) ? [...d] : d
+    } else if (f.default !== undefined) {
+      values[f.key] = Array.isArray(f.default) ? [...f.default] : f.default
+    } else if (f.type === 'switch') {
+      values[f.key] = false
+    } else if (f.type === 'multiselect') {
+      values[f.key] = []
+    } else {
+      values[f.key] = ''
+    }
+  }
+  return values
+}
+
+export function validateFields(tpl: QuickSqlTemplate, values: QuickSqlValues): Record<string, string> {
+  const errors: Record<string, string> = {}
+  for (const f of tpl.fields) {
+    const raw = values[f.key]
+    const empty =
+      raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim()) || (Array.isArray(raw) && !raw.length)
+    if (f.required && empty) {
+      errors[f.key] = f.type === 'multiselect' ? `请选择${f.label}` : `请输入${f.label}`
+      continue
+    }
+    if (f.validate && typeof raw === 'string' && !(f.required && empty)) {
+      const msg = f.validate(raw, values)
+      if (msg) errors[f.key] = msg
+    }
+  }
+  return errors
+}
+
+export function optionsOf(field: QuickSqlField): QuickSqlOption[] {
+  return field.options || []
+}
+
+// ---------- 公共字段 ----------
+
+const PRIVILEGES: QuickSqlOption[] = [
+  { label: 'SELECT', value: 'SELECT' },
+  { label: 'INSERT', value: 'INSERT' },
+  { label: 'UPDATE', value: 'UPDATE' },
+  { label: 'DELETE', value: 'DELETE' },
+  { label: 'CREATE', value: 'CREATE' },
+  { label: 'DROP', value: 'DROP' },
+  { label: 'ALTER', value: 'ALTER' },
+  { label: 'INDEX', value: 'INDEX' },
+  { label: 'CREATE VIEW', value: 'CREATE VIEW' },
+  { label: 'SHOW VIEW', value: 'SHOW VIEW' },
+  { label: 'EXECUTE', value: 'EXECUTE' },
+  { label: 'ALL PRIVILEGES', value: 'ALL PRIVILEGES' },
+]
+
+function privilegeText(selected: string[]): string {
+  if (!selected.length) return 'SELECT'
+  if (selected.includes('ALL PRIVILEGES')) return 'ALL PRIVILEGES'
+  return selected.join(', ')
+}
+
+function grantTarget(db: string): string {
+  return !db || db === '*' ? '*.*' : `${quoteIdent(db)}.*`
+}
+
+function userField(): QuickSqlField {
+  return {
+    key: 'user',
+    label: '账号名',
+    placeholder: '例如 app_user',
+    required: true,
+    default: 'app_user',
+    validate: accountRule('账号名'),
+  }
+}
+
+function hostField(): QuickSqlField {
+  return {
+    key: 'host',
+    label: '来源主机',
+    placeholder: '% 表示任意主机',
+    required: true,
+    default: '%',
+    hint: 'localhost 仅本机；% 任意主机；也可填 192.168.%',
+    validate: (v) => (v.trim() ? '' : '请输入来源主机'),
+  }
+}
+
+function passwordField(): QuickSqlField {
+  return {
+    key: 'password',
+    label: '密码',
+    type: 'password',
+    placeholder: '至少 6 位',
+    required: true,
+    regen: true,
+    default: () => randomPassword(),
+    validate: pwdRule,
+    hint: '已自动生成随机强密码，可修改或重新生成',
+  }
+}
+
+function databaseField(required = true): QuickSqlField {
+  return {
+    key: 'database',
+    label: '数据库',
+    placeholder: '例如 shop',
+    required,
+    default: (ctx) => ctx.db || '*',
+    hint: '* 表示所有数据库（*.*）',
+    validate: required ? identRule('数据库名') : (v) => (v.trim() === '*' ? '' : identRule('数据库名')(v)),
+  }
+}
+
+function tableField(label = '表名', placeholder = '例如 orders'): QuickSqlField {
+  return {
+    key: 'table',
+    label,
+    placeholder,
+    required: true,
+    validate: identRule(label),
+  }
+}
+
+const CHARSET_OPTIONS: QuickSqlOption[] = [
+  { label: 'utf8mb4（推荐）', value: 'utf8mb4' },
+  { label: 'gbk', value: 'gbk' },
+  { label: 'gb18030', value: 'gb18030' },
+  { label: 'latin1', value: 'latin1' },
+]
+
+const COLLATION_OPTIONS: QuickSqlOption[] = [
+  { label: '字符集默认', value: '' },
+  { label: 'utf8mb4_general_ci', value: 'utf8mb4_general_ci' },
+  { label: 'utf8mb4_unicode_ci', value: 'utf8mb4_unicode_ci' },
+  { label: 'utf8mb4_0900_ai_ci（MySQL 8）', value: 'utf8mb4_0900_ai_ci' },
+  { label: 'utf8mb4_bin', value: 'utf8mb4_bin' },
+  { label: 'gbk_chinese_ci', value: 'gbk_chinese_ci' },
+  { label: 'gbk_bin', value: 'gbk_bin' },
+  { label: 'latin1_swedish_ci', value: 'latin1_swedish_ci' },
+]
+
+const TIMESTAMP_COLUMNS = [
+  "`created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'",
+  "`updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'",
+]
+
+const TABLE_PRESETS: Record<string, { label: string; columns: string[]; keys: string[] }> = {
+  basic: {
+    label: '通用业务表',
+    columns: [
+      "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键'",
+      "`name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '名称'",
+      "`status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态'",
+      "`remark` VARCHAR(500) NULL DEFAULT NULL COMMENT '备注'",
+      ...TIMESTAMP_COLUMNS,
+    ],
+    keys: ['PRIMARY KEY (`id`)'],
+  },
+  user: {
+    label: '用户表',
+    columns: [
+      "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键'",
+      "`username` VARCHAR(64) NOT NULL COMMENT '登录名'",
+      "`password_hash` VARCHAR(255) NOT NULL COMMENT '密码哈希'",
+      "`nickname` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '昵称'",
+      "`status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1 正常 0 禁用'",
+      '`last_login_at` DATETIME NULL DEFAULT NULL COMMENT \'最近登录时间\'',
+      ...TIMESTAMP_COLUMNS,
+    ],
+    keys: ['PRIMARY KEY (`id`)', 'UNIQUE KEY `uk_username` (`username`)'],
+  },
+  order: {
+    label: '订单表',
+    columns: [
+      "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键'",
+      "`order_no` VARCHAR(64) NOT NULL COMMENT '订单号'",
+      "`user_id` BIGINT UNSIGNED NOT NULL COMMENT '用户 ID'",
+      "`amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT '金额'",
+      "`status` TINYINT NOT NULL DEFAULT 0 COMMENT '状态'",
+      ...TIMESTAMP_COLUMNS,
+    ],
+    keys: ['PRIMARY KEY (`id`)', 'UNIQUE KEY `uk_order_no` (`order_no`)', 'KEY `idx_user_id` (`user_id`)'],
+  },
+  log: {
+    label: '操作日志表',
+    columns: [
+      "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键'",
+      "`level` VARCHAR(16) NOT NULL DEFAULT 'INFO' COMMENT '级别'",
+      "`message` TEXT NULL COMMENT '内容'",
+      "`created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'",
+    ],
+    keys: ['PRIMARY KEY (`id`)', 'KEY `idx_created_at` (`created_at`)'],
+  },
+}
+
+const DEFAULT_CUSTOM_COLUMNS = [
+  "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键'",
+  "`name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '名称'",
+  "`status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态'",
+  ...TIMESTAMP_COLUMNS,
+  'PRIMARY KEY (`id`)',
+].join('\n')
+
+function tableCommentClause(comment: string): string {
+  return comment ? ` COMMENT=${quoteStr(comment)}` : ''
+}
+
+function buildCreateTable(
+  table: string,
+  comment: string,
+  lines: string[],
+): string {
+  const body = lines.map((l) => `  ${l}`).join(',\n')
+  return `CREATE TABLE IF NOT EXISTS ${quoteIdent(table)} (\n${body}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4${tableCommentClause(comment)};`
+}
+
+// ---------- 模板 ----------
+
+export const QUICK_SQL_TEMPLATES: QuickSqlTemplate[] = [
+  // ===== 账号与权限 =====
+  {
+    id: 'account-grant',
+    category: 'account',
+    title: '新建账号并授权',
+    desc: '创建带密码的账号，并把指定库的读写权限授予该账号',
+    icon: 'UserFilled',
+    requires: 'admin',
+    keywords: 'create user grant 账号 用户 权限 授权',
+    fields: [userField(), hostField(), passwordField(), databaseField(), {
+      key: 'privileges',
+      label: '授予权限',
+      type: 'multiselect',
+      wide: true,
+      required: true,
+      default: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+      options: PRIVILEGES,
+      hint: '按住 Ctrl/⌘ 可多选；勾选 ALL PRIVILEGES 表示除 GRANT OPTION 外的全部权限',
+    }],
+    build: (v) => {
+      const acct = `${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))}`
+      const target = grantTarget(sv(v, 'database'))
+      return [
+        `CREATE USER IF NOT EXISTS ${acct} IDENTIFIED BY ${quoteStr(sv(v, 'password'))};`,
+        `GRANT ${privilegeText(arr(v, 'privileges'))} ON ${target} TO ${acct};`,
+        'FLUSH PRIVILEGES;',
+      ].join('\n')
+    },
+  },
+  {
+    id: 'account-create',
+    category: 'account',
+    title: '仅新建账号',
+    desc: '只创建一个带密码的账号，暂不授予任何权限',
+    icon: 'User',
+    requires: 'admin',
+    keywords: 'create user 账号 用户',
+    fields: [userField(), hostField(), passwordField()],
+    build: (v) =>
+      `CREATE USER IF NOT EXISTS ${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))} IDENTIFIED BY ${quoteStr(sv(v, 'password'))};`,
+  },
+  {
+    id: 'account-password',
+    category: 'account',
+    title: '修改账号密码',
+    desc: '重置已有账号的登录密码',
+    icon: 'Lock',
+    requires: 'admin',
+    keywords: 'alter user password 改密 密码',
+    fields: [userField(), hostField(), passwordField()],
+    build: (v) =>
+      [
+        `ALTER USER ${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))} IDENTIFIED BY ${quoteStr(sv(v, 'password'))};`,
+        'FLUSH PRIVILEGES;',
+      ].join('\n'),
+  },
+  {
+    id: 'account-grant-more',
+    category: 'account',
+    title: '追加授权',
+    desc: '给已有账号追加某个库的权限',
+    icon: 'Key',
+    requires: 'admin',
+    keywords: 'grant 授权 权限 追加',
+    fields: [userField(), hostField(), databaseField(), {
+      key: 'privileges',
+      label: '追加权限',
+      type: 'multiselect',
+      wide: true,
+      required: true,
+      default: ['SELECT'],
+      options: PRIVILEGES,
+    }],
+    build: (v) => {
+      const acct = `${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))}`
+      return `GRANT ${privilegeText(arr(v, 'privileges'))} ON ${grantTarget(sv(v, 'database'))} TO ${acct};\nFLUSH PRIVILEGES;`
+    },
+  },
+  {
+    id: 'account-revoke',
+    category: 'account',
+    title: '回收权限',
+    desc: '收回账号在指定库上的部分或全部权限',
+    icon: 'Unlock',
+    requires: 'admin',
+    keywords: 'revoke 回收 权限',
+    fields: [userField(), hostField(), databaseField(), {
+      key: 'privileges',
+      label: '回收权限',
+      type: 'multiselect',
+      wide: true,
+      required: true,
+      default: ['INSERT', 'UPDATE', 'DELETE'],
+      options: PRIVILEGES,
+      hint: '选择 ALL PRIVILEGES 将回收该库上的全部权限',
+    }],
+    build: (v) => {
+      const acct = `${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))}`
+      return `REVOKE ${privilegeText(arr(v, 'privileges'))} ON ${grantTarget(sv(v, 'database'))} FROM ${acct};`
+    },
+  },
+  {
+    id: 'account-show-grants',
+    category: 'account',
+    title: '查看账号授权',
+    desc: '查看某个账号当前拥有的全部权限',
+    icon: 'Search',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show grants 查看 权限 授权',
+    fields: [userField(), hostField()],
+    build: (v) => `SHOW GRANTS FOR ${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))};`,
+  },
+  {
+    id: 'account-list',
+    category: 'account',
+    title: '查看已有账号',
+    desc: '列出 MySQL 中的所有账号及来源主机',
+    icon: 'List',
+    requires: 'read',
+    readonly: true,
+    keywords: 'select mysql.user 账号 用户 列表',
+    fields: [],
+    build: () => 'SELECT user AS `账号`, host AS `来源主机` FROM mysql.user ORDER BY user, host;',
+  },
+  {
+    id: 'account-drop',
+    category: 'account',
+    title: '删除账号',
+    desc: '删除指定账号及其权限，操作不可恢复',
+    icon: 'Delete',
+    requires: 'admin',
+    danger: true,
+    keywords: 'drop user 删除 账号',
+    fields: [userField(), hostField()],
+    build: (v) => `DROP USER IF EXISTS ${quoteStr(sv(v, 'user'))}@${quoteStr(sv(v, 'host'))};`,
+  },
+
+  // ===== 数据库 =====
+  {
+    id: 'db-create',
+    category: 'database',
+    title: '新建数据库',
+    desc: '创建一个使用 utf8mb4 的数据库，可指定排序规则',
+    icon: 'FolderAdd',
+    requires: 'admin',
+    keywords: 'create database schema 新建 数据库',
+    fields: [
+      {
+        key: 'name',
+        label: '数据库名',
+        placeholder: '例如 shop',
+        required: true,
+        default: 'new_database',
+        validate: identRule('数据库名'),
+      },
+      { key: 'charset', label: '字符集', type: 'select', options: CHARSET_OPTIONS, default: 'utf8mb4', required: true },
+      { key: 'collation', label: '排序规则', type: 'select', options: COLLATION_OPTIONS, default: '' },
+    ],
+    build: (v) => {
+      const charset = sv(v, 'charset')
+      const collation = sv(v, 'collation')
+      const parts = [`CREATE DATABASE IF NOT EXISTS ${quoteIdent(sv(v, 'name'))}`]
+      if (charset) parts.push(`CHARACTER SET ${charset}`)
+      if (collation) parts.push(`COLLATE ${collation}`)
+      return parts.join(' ') + ';'
+    },
+  },
+  {
+    id: 'db-alter',
+    category: 'database',
+    title: '修改库字符集',
+    desc: '调整已有数据库的默认字符集与排序规则',
+    icon: 'Edit',
+    requires: 'admin',
+    keywords: 'alter database 字符集 排序规则',
+    fields: [
+      {
+        key: 'database',
+        label: '数据库',
+        placeholder: '例如 shop',
+        required: true,
+        default: (ctx) => ctx.db || '',
+        validate: identRule('数据库名'),
+      },
+      { key: 'charset', label: '新字符集', type: 'select', options: CHARSET_OPTIONS, default: 'utf8mb4', required: true },
+      { key: 'collation', label: '新排序规则', type: 'select', options: COLLATION_OPTIONS, default: '' },
+    ],
+    build: (v) => {
+      const parts = [`ALTER DATABASE ${quoteIdent(sv(v, 'database'))}`, `CHARACTER SET ${sv(v, 'charset')}`]
+      if (sv(v, 'collation')) parts.push(`COLLATE ${sv(v, 'collation')}`)
+      return parts.join(' ') + ';'
+    },
+  },
+  {
+    id: 'db-list',
+    category: 'database',
+    title: '查看数据库列表',
+    desc: '列出当前实例上的全部数据库',
+    icon: 'Coin',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show databases 查看 列表',
+    fields: [],
+    build: () => 'SHOW DATABASES;',
+  },
+  {
+    id: 'db-drop',
+    category: 'database',
+    title: '删除数据库',
+    desc: '永久删除数据库及其中的所有表，操作不可恢复',
+    icon: 'Delete',
+    requires: 'admin',
+    danger: true,
+    keywords: 'drop database 删除 数据库',
+    fields: [
+      {
+        key: 'database',
+        label: '数据库',
+        placeholder: '请输入要删除的库名，例如 old_db',
+        required: true,
+        default: '',
+        validate: identRule('数据库名'),
+        hint: '为避免误删，不预填当前库；确认框会再次提示，删除后不可恢复',
+      },
+    ],
+    build: (v) => `DROP DATABASE IF EXISTS ${quoteIdent(sv(v, 'database'))};`,
+  },
+
+  // ===== 表与结构 =====
+  {
+    id: 'table-create',
+    category: 'table',
+    title: '新建表',
+    desc: '按业务预设快速建表：自动带主键、时间戳与 InnoDB + utf8mb4',
+    icon: 'Grid',
+    requires: 'admin',
+    keywords: 'create table 新建 建表 表',
+    fields: [
+      { ...tableField(), default: 'new_table', key: 'table' },
+      {
+        key: 'preset',
+        label: '字段预设',
+        type: 'select',
+        required: true,
+        default: 'basic',
+        options: Object.entries(TABLE_PRESETS).map(([value, p]) => ({ value, label: p.label })),
+        hint: '需要自由定义字段时请选择「新建表（自定义字段）」',
+      },
+      { key: 'comment', label: '表注释', placeholder: '例如 订单表（可选）', wide: true, default: '' },
+    ],
+    build: (v) => {
+      const preset = TABLE_PRESETS[sv(v, 'preset')] || TABLE_PRESETS.basic
+      return buildCreateTable(sv(v, 'table'), sv(v, 'comment'), [...preset.columns, ...preset.keys])
+    },
+  },
+  {
+    id: 'table-create-custom',
+    category: 'table',
+    title: '新建表（自定义字段）',
+    desc: '直接编辑字段定义，每一行一个字段或索引',
+    icon: 'DocumentAdd',
+    requires: 'admin',
+    keywords: 'create table 自定义 字段 建表',
+    fields: [
+      { ...tableField(), default: 'new_table', key: 'table' },
+      { key: 'comment', label: '表注释', placeholder: '可选', default: '' },
+      {
+        key: 'columns',
+        label: '字段定义（每行一项，末尾不加逗号）',
+        type: 'textarea',
+        wide: true,
+        required: true,
+        default: DEFAULT_CUSTOM_COLUMNS,
+        hint: '列定义与索引定义各占一行，例如 `id` BIGINT PRIMARY KEY、PRIMARY KEY (`id`)',
+        validate: (v) => (v.trim() ? '' : '请输入至少一个字段定义'),
+      },
+    ],
+    build: (v) => {
+      const lines = sv(v, 'columns')
+        .split('\n')
+        .map((l) => l.trim().replace(/,$/, ''))
+        .filter(Boolean)
+      return buildCreateTable(sv(v, 'table'), sv(v, 'comment'), lines)
+    },
+  },
+  {
+    id: 'table-add-column',
+    category: 'table',
+    title: '新增字段',
+    desc: '给已有表添加一个字段，可指定插入位置',
+    icon: 'Plus',
+    requires: 'admin',
+    keywords: 'alter table add column 新增 字段 列',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'column',
+        label: '字段名',
+        placeholder: '例如 phone',
+        required: true,
+        default: 'new_column',
+        validate: identRule('字段名'),
+      },
+      {
+        key: 'definition',
+        label: '字段定义',
+        wide: true,
+        placeholder: "VARCHAR(255) NOT NULL DEFAULT ''",
+        required: true,
+        default: "VARCHAR(255) NOT NULL DEFAULT ''",
+      },
+      {
+        key: 'after',
+        label: '插入到字段之后',
+        placeholder: '留空则追加到末尾',
+        default: '',
+        validate: (v) => (v.trim() ? identRule('字段名')(v) : ''),
+      },
+    ],
+    build: (v) => {
+      const after = sv(v, 'after')
+      return `ALTER TABLE ${quoteIdent(sv(v, 'table'))} ADD COLUMN ${quoteIdent(sv(v, 'column'))} ${sv(v, 'definition')}${after ? ` AFTER ${quoteIdent(after)}` : ''};`
+    },
+  },
+  {
+    id: 'table-add-index',
+    category: 'table',
+    title: '添加索引',
+    desc: '在表的若干字段上创建普通索引或唯一索引',
+    icon: 'Connection',
+    requires: 'admin',
+    keywords: 'create index unique 索引',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'index',
+        label: '索引名',
+        placeholder: '例如 idx_user_id',
+        required: true,
+        default: 'idx_new_column',
+        validate: identRule('索引名'),
+      },
+      {
+        key: 'columns',
+        label: '字段列表（逗号分隔）',
+        wide: true,
+        placeholder: '例如 user_id, created_at',
+        required: true,
+        default: 'name',
+        validate: (v) => {
+          const cols = v.split(',').map((s) => s.trim()).filter(Boolean)
+          if (!cols.length) return '请输入至少一个字段名'
+          for (const c of cols) {
+            const msg = identRule('字段名')(c)
+            if (msg) return msg
+          }
+          return ''
+        },
+      },
+      { key: 'unique', label: '唯一索引（UNIQUE）', type: 'switch', default: false },
+    ],
+    build: (v) => {
+      const cols = sv(v, 'columns')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map(quoteIdent)
+        .join(', ')
+      const unique = v.unique === true ? 'UNIQUE ' : ''
+      return `CREATE ${unique}INDEX ${quoteIdent(sv(v, 'index'))} ON ${quoteIdent(sv(v, 'table'))} (${cols});`
+    },
+  },
+  {
+    id: 'table-copy',
+    category: 'table',
+    title: '复制表结构',
+    desc: '按已有表的结构创建一个空的新表（不复制数据）',
+    icon: 'CopyDocument',
+    requires: 'admin',
+    keywords: 'create table like 复制 结构',
+    fields: [
+      { ...tableField('源表名', '例如 orders'), key: 'table' },
+      {
+        key: 'target',
+        label: '新表名',
+        placeholder: '例如 orders_copy',
+        required: true,
+        default: 'orders_copy',
+        validate: identRule('新表名'),
+      },
+    ],
+    build: (v) => `CREATE TABLE IF NOT EXISTS ${quoteIdent(sv(v, 'target'))} LIKE ${quoteIdent(sv(v, 'table'))};`,
+  },
+  {
+    id: 'table-structure',
+    category: 'table',
+    title: '查看表结构',
+    desc: '查看指定表的完整建表语句（SHOW CREATE TABLE）',
+    icon: 'View',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show create table desc 查看 结构',
+    fields: [{ ...tableField(), key: 'table' }],
+    build: (v) => `SHOW CREATE TABLE ${quoteIdent(sv(v, 'table'))};`,
+  },
+  {
+    id: 'table-truncate',
+    category: 'table',
+    title: '清空表数据',
+    desc: '清空表中全部数据并重置自增主键，表结构保留',
+    icon: 'Brush',
+    requires: 'admin',
+    danger: true,
+    keywords: 'truncate 清空 数据',
+    fields: [{ ...tableField(), key: 'table' }],
+    build: (v) => `TRUNCATE TABLE ${quoteIdent(sv(v, 'table'))};`,
+  },
+  {
+    id: 'table-drop',
+    category: 'table',
+    title: '删除表',
+    desc: '永久删除表及其中的数据，操作不可恢复',
+    icon: 'Delete',
+    requires: 'admin',
+    danger: true,
+    keywords: 'drop table 删除 表',
+    fields: [{ ...tableField(), key: 'table' }],
+    build: (v) => `DROP TABLE IF EXISTS ${quoteIdent(sv(v, 'table'))};`,
+  },
+
+  // ===== 诊断与查询 =====
+  {
+    id: 'diag-tables',
+    category: 'diagnose',
+    title: '查看库中表',
+    desc: '列出指定库中的全部表与视图',
+    icon: 'Files',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show tables 查看 表列表',
+    fields: [
+      {
+        key: 'database',
+        label: '数据库',
+        placeholder: '留空则使用当前库',
+        default: (ctx) => ctx.db || '',
+        validate: (v) => (v.trim() ? identRule('数据库名')(v) : ''),
+      },
+    ],
+    build: (v) => {
+      const db = sv(v, 'database')
+      return db ? `SHOW FULL TABLES FROM ${quoteIdent(db)};` : 'SHOW FULL TABLES;'
+    },
+  },
+  {
+    id: 'diag-size',
+    category: 'diagnose',
+    title: '表体积排行',
+    desc: '按数据与索引占用空间排序，快速定位大表',
+    icon: 'Histogram',
+    requires: 'read',
+    readonly: true,
+    keywords: 'information_schema 大小 体积 排行 大表',
+    fields: [
+      {
+        key: 'database',
+        label: '数据库',
+        required: true,
+        default: (ctx) => ctx.db || '',
+        validate: identRule('数据库名'),
+      },
+      {
+        key: 'limit',
+        label: '显示行数',
+        type: 'select',
+        default: '20',
+        options: [10, 20, 50, 100].map((n) => ({ label: `${n} 行`, value: String(n) })),
+      },
+    ],
+    build: (v) =>
+      [
+        'SELECT table_name AS `表名`,',
+        '       table_rows AS `估算行数`,',
+        '       ROUND((data_length + index_length) / 1024 / 1024, 2) AS `占用(MB)`',
+        'FROM information_schema.TABLES',
+        `WHERE table_schema = ${quoteStr(sv(v, 'database'))}`,
+        'ORDER BY (data_length + index_length) DESC',
+        `LIMIT ${parseInt(sv(v, 'limit'), 10) || 20};`,
+      ].join('\n'),
+  },
+  {
+    id: 'diag-processlist',
+    category: 'diagnose',
+    title: '查看连接进程',
+    desc: '查看当前所有连接及正在执行的语句',
+    icon: 'Monitor',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show processlist 进程 连接 会话',
+    fields: [],
+    build: () => 'SHOW FULL PROCESSLIST;',
+  },
+  {
+    id: 'diag-status',
+    category: 'diagnose',
+    title: '查看服务器状态',
+    desc: '查看运行时长、连接数、慢查询等关键指标',
+    icon: 'Odometer',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show status 状态 指标 监控 慢查询',
+    fields: [],
+    build: () =>
+      [
+        'SHOW GLOBAL STATUS WHERE Variable_name IN (',
+        "  'Uptime', 'Threads_connected', 'Max_used_connections',",
+        "  'Questions', 'Slow_queries', 'Innodb_row_lock_waits'",
+        ');',
+      ].join('\n'),
+  },
+  {
+    id: 'diag-variables',
+    category: 'diagnose',
+    title: '查看关键变量',
+    desc: '查看版本、字符集、最大连接数、慢查询阈值等配置',
+    icon: 'Setting',
+    requires: 'read',
+    readonly: true,
+    keywords: 'show variables 变量 配置 参数',
+    fields: [],
+    build: () =>
+      [
+        'SHOW VARIABLES WHERE Variable_name IN (',
+        "  'version', 'character_set_server', 'collation_server',",
+        "  'max_connections', 'slow_query_log', 'long_query_time', 'datadir'",
+        ');',
+      ].join('\n'),
+  },
+]
+
+export function findTemplate(id: string): QuickSqlTemplate | undefined {
+  return QUICK_SQL_TEMPLATES.find((t) => t.id === id)
+}
+
+
+/** 判断当前连接权限模式是否满足模板所需权限 */
+export function modeAllows(mode: string, requires: QuickSqlRequire): boolean {
+  if (requires === 'read') return true
+  if (requires === 'normal') return mode === 'normal' || mode === 'admin'
+  return mode === 'admin'
+}
+
+const SQL_KEYWORDS = new Set(
+  (
+    'CREATE USER IF NOT EXISTS IDENTIFIED BY GRANT REVOKE ON TO FROM ALL PRIVILEGES FLUSH OPTION ALTER DROP ' +
+    'DATABASE TABLE LIKE ADD COLUMN AFTER INDEX UNIQUE TRUNCATE SHOW FULL TABLES GRANTS FOR GLOBAL STATUS ' +
+    'VARIABLES WHERE IN SELECT AS ORDER ROUND LIMIT CHARACTER SET COLLATE ENGINE DEFAULT CHARSET ' +
+    'AUTO_INCREMENT PRIMARY KEY NULL COMMENT'
+  ).split(' '),
+)
+
+const SQL_TOKEN =
+  /(--[^\n]*|\/\*[\s\S]*?\*\/)|(`(?:[^`]|``)*`)|('(?:[^'\\]|\\.|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|([^\s])/g
+
+export interface SqlToken {
+  text: string
+  cls: string
+}
+
+/** 把 SQL 切分为带样式类名的词法片段，供预览使用文本插值渲染（不使用 v-html）。 */
+export function tokenizeSql(sql: string): SqlToken[] {
+  const tokens: SqlToken[] = []
+  let m: RegExpExecArray | null
+  SQL_TOKEN.lastIndex = 0
+  while ((m = SQL_TOKEN.exec(sql))) {
+    const [text, comment, ident, str, num, word] = m
+    let cls = ''
+    if (comment) cls = 'sq-c'
+    else if (ident) cls = 'sq-i'
+    else if (str) cls = 'sq-s'
+    else if (num) cls = 'sq-n'
+    else if (word && SQL_KEYWORDS.has(word.toUpperCase())) cls = 'sq-k'
+    tokens.push({ text, cls })
+  }
+  return tokens
+}
