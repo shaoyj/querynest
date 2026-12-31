@@ -5,7 +5,6 @@
         <span class="page-title">
           <el-icon><Setting /></el-icon>
           <span class="mono">{{ tab.table }}</span>
-          <span class="tag">结构</span>
         </span>
         <span v-if="structure" class="head-meta ellipsis">
           {{ structure.engine || '表' }}
@@ -13,35 +12,58 @@
           <template v-if="structure.comment"> · {{ structure.comment }}</template>
         </span>
         <span class="spacer"></span>
-        <button class="btn sm" :disabled="loading" @click="load"><el-icon><Refresh /></el-icon>刷新</button>
-        <button class="btn sm" @click="openData"><el-icon><Grid /></el-icon>查看数据</button>
-        <template v-if="isAdmin">
-          <button class="btn sm" @click="renameTable"><el-icon><EditPen /></el-icon>重命名</button>
-          <button class="btn sm" @click="editComment"><el-icon><ChatLineSquare /></el-icon>备注</button>
-          <button class="btn sm danger" @click="dropTable"><el-icon><Delete /></el-icon>删除表</button>
+        <template v-if="view !== 'data'">
+          <button class="btn sm" :disabled="loading" title="刷新表结构" @click="load">
+            <el-icon><Refresh /></el-icon>刷新
+          </button>
+          <template v-if="view !== 'ddl'">
+            <button class="btn sm" :disabled="!isAdmin" :title="isAdmin ? '修改表备注' : '需要「管理」模式'" @click="editComment">
+              <el-icon><ChatLineSquare /></el-icon>备注
+            </button>
+            <button class="btn sm" :disabled="!isAdmin" :title="isAdmin ? '重命名表' : '需要「管理」模式'" @click="renameTable">
+              <el-icon><EditPen /></el-icon>重命名
+            </button>
+            <button class="btn sm danger" :disabled="!isAdmin" :title="isAdmin ? '删除表' : '需要「管理」模式'" @click="dropTable">
+              <el-icon><Delete /></el-icon>删除表
+            </button>
+          </template>
         </template>
       </div>
+      <nav class="view-tabs" role="tablist">
+        <button class="view-tab" :class="{ active: view === 'fields' }" role="tab" @click="view = 'fields'">
+          字段<span v-if="structure" class="count">{{ structure.columns.length }}</span>
+        </button>
+        <button class="view-tab" :class="{ active: view === 'indexes' }" role="tab" @click="view = 'indexes'">
+          索引<span v-if="structure" class="count">{{ structure.indexes.length }}</span>
+        </button>
+        <button class="view-tab" :class="{ active: view === 'data' }" role="tab" @click="view = 'data'">数据</button>
+        <button class="view-tab" :class="{ active: view === 'ddl' }" role="tab" @click="view = 'ddl'">建表 SQL</button>
+      </nav>
     </header>
 
-    <div v-if="!isAdmin && !error" class="banner accent inline-banner">
+    <div v-if="view !== 'data' && !isAdmin && !error" class="banner accent inline-banner">
       <el-icon><Lock /></el-icon>
-      <span>当前数据源为{{ store.modeLabel(mode) }}模式：仅可查看表结构，新增 / 修改 / 删除字段与索引需要「管理」模式（服务端同样会拒绝）。</span>
+      <span>当前数据源为{{ store.modeLabel(mode) }}模式：仅可查看表结构，编辑字段 / 索引 / 备注需要「管理」模式（服务端同样会拒绝）。</span>
+      <button class="link-btn" @click="switchToAdmin">切换到管理模式…</button>
     </div>
-    <div v-if="error" class="banner danger inline-banner">
+    <div v-if="view !== 'data' && error" class="banner danger inline-banner">
       <el-icon><CircleClose /></el-icon>
       <span class="err-text">{{ error }}</span>
       <button class="link-btn" @click="load">重试</button>
     </div>
 
-    <div class="scroll-body">
-      <div v-if="loading && !structure" class="loading-block"><span class="spinner"></span>加载表结构…</div>
-      <template v-if="structure">
-        <!-- 字段 -->
-        <section class="block">
+    <div v-if="view !== 'data' && loading && !structure" class="loading-block"><span class="spinner"></span>加载表结构…</div>
+
+    <template v-if="structure">
+      <!-- 字段 -->
+      <div v-if="view === 'fields'" class="pane-fill">
+        <section class="block fill">
           <div class="block-head">
             <span class="block-title">字段 <span class="count">{{ structure.columns.length }}</span></span>
             <span class="spacer"></span>
-            <button v-if="isAdmin" class="btn sm primary" @click="addField"><el-icon><Plus /></el-icon>新增字段</button>
+            <button class="btn sm primary" :disabled="!isAdmin" :title="isAdmin ? '新增字段' : '需要「管理」模式'" @click="addField">
+              <el-icon><Plus /></el-icon>新增字段
+            </button>
           </div>
           <div class="tbl">
             <div class="tbl-head cols">
@@ -52,7 +74,7 @@
               <span class="c-def">默认值</span>
               <span class="c-extra">自增</span>
               <span class="c-comment">备注</span>
-              <span v-if="isAdmin" class="c-op">操作</span>
+              <span class="c-op">操作</span>
             </div>
             <div v-for="c in structure.columns" :key="c.name" class="tbl-row cols">
               <span class="c-idx">{{ c.position }}</span>
@@ -66,20 +88,26 @@
               <span class="c-def mono ellipsis" :title="defaultText(c)">{{ defaultText(c) }}</span>
               <span class="c-extra">{{ c.autoIncrement ? '是' : '' }}</span>
               <span class="c-comment ellipsis" :title="c.comment">{{ c.comment }}</span>
-              <span v-if="isAdmin" class="c-op">
-                <button class="icon-btn sm" title="编辑字段" @click="editField(c)"><el-icon><Edit /></el-icon></button>
-                <button class="icon-btn sm" title="删除字段" @click="dropField(c)"><el-icon><Delete /></el-icon></button>
+              <span class="c-op">
+                <button class="icon-btn sm" :disabled="!isAdmin" :title="isAdmin ? '编辑字段' : '需要「管理」模式'" @click="editField(c)">
+                  <el-icon><Edit /></el-icon>
+                </button>
+                <button class="icon-btn sm" :disabled="!isAdmin" :title="isAdmin ? '删除字段' : '需要「管理」模式'" @click="dropField(c)">
+                  <el-icon><Delete /></el-icon>
+                </button>
               </span>
             </div>
           </div>
         </section>
+      </div>
 
-        <!-- 索引 -->
-        <section class="block">
+      <!-- 索引 -->
+      <div v-else-if="view === 'indexes'" class="pane-fill">
+        <section class="block fill">
           <div class="block-head">
             <span class="block-title">索引 <span class="count">{{ structure.indexes.length }}</span></span>
             <span class="spacer"></span>
-            <button v-if="isAdmin" class="btn sm" :disabled="!structure.columns.length" @click="indexDialog = true">
+            <button class="btn sm primary" :disabled="!isAdmin || !structure.columns.length" :title="isAdmin ? '新建索引' : '需要「管理」模式'" @click="indexDialog = true">
               <el-icon><Plus /></el-icon>新建索引
             </button>
           </div>
@@ -89,7 +117,7 @@
               <span class="c-kind">类型</span>
               <span class="c-engine">存储</span>
               <span class="c-cols">索引列</span>
-              <span v-if="isAdmin" class="c-op">操作</span>
+              <span class="c-op">操作</span>
             </div>
             <div v-for="ix in structure.indexes" :key="ix.name" class="tbl-row idx-cols">
               <span class="c-name mono ellipsis">
@@ -101,16 +129,46 @@
               <span class="c-cols mono ellipsis" :title="indexColsText(ix)">
                 {{ indexColsText(ix) }}
               </span>
-              <span v-if="isAdmin" class="c-op">
-                <button class="icon-btn sm" title="删除索引" @click="dropIndex(ix)"><el-icon><Delete /></el-icon></button>
+              <span class="c-op">
+                <button class="icon-btn sm" :disabled="!isAdmin" :title="isAdmin ? '删除索引' : '需要「管理」模式'" @click="dropIndex(ix)">
+                  <el-icon><Delete /></el-icon>
+                </button>
               </span>
             </div>
             <div v-if="!structure.indexes.length" class="tbl-empty">该表没有定义索引</div>
           </div>
         </section>
+      </div>
 
-        <!-- 建表 SQL -->
-        <section class="block">
+      <!-- 数据 -->
+      <div v-else-if="view === 'data'" class="pane-data">
+        <KeepAlive>
+          <DataTab v-if="view === 'data'" :tab="tab" embedded />
+        </KeepAlive>
+      </div>
+
+      <!-- 表信息 / 建表 SQL -->
+      <div v-else-if="view === 'ddl'" class="pane-scroll">
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label">引擎</span>
+            <span class="meta-value">{{ structure.engine || '—' }}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">排序规则</span>
+            <span class="meta-value mono">{{ structure.collation || '—' }}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">主键</span>
+            <span class="meta-value mono">{{ structure.primaryKey.join(', ') || '无' }}</span>
+          </div>
+          <div class="meta-item span2">
+            <span class="meta-label">表备注</span>
+            <span class="meta-value">{{ structure.comment || '（无）' }}</span>
+            <button class="link-btn" :disabled="!isAdmin" :title="isAdmin ? '修改表备注' : '需要「管理」模式'" @click="editComment">编辑</button>
+          </div>
+        </div>
+        <section class="block fill">
           <div class="block-head">
             <span class="block-title">建表 SQL</span>
             <span class="spacer"></span>
@@ -118,8 +176,8 @@
           </div>
           <pre class="ddl-view"><code>{{ structure.ddl }}</code></pre>
         </section>
-      </template>
-    </div>
+      </div>
+    </template>
 
     <FieldDialog
       v-model="fieldDialog.visible"
@@ -141,11 +199,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
-  ChatLineSquare, CircleClose, Delete, DocumentCopy, Edit, EditPen, Grid, Lock, Plus, Refresh, Setting,
+  ChatLineSquare, CircleClose, Delete, DocumentCopy, Edit, EditPen, Lock, Plus, Refresh, Setting,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
+import DataTab from './DataTab.vue'
 import FieldDialog from './FieldDialog.vue'
 import IndexDialog from './IndexDialog.vue'
 import { copyText } from '@/utils/format'
@@ -157,6 +216,9 @@ const db = computed(() => props.tab.db)
 const table = computed(() => props.tab.table || '')
 const mode = computed(() => store.connMode(connId.value))
 const isAdmin = computed(() => mode.value === 'admin')
+
+type View = 'fields' | 'indexes' | 'data' | 'ddl'
+const view = ref<View>('fields')
 
 const structure = ref<TableStructure | null>(null)
 const loading = ref(false)
@@ -173,6 +235,11 @@ function defaultText(c: Column): string {
 
 function indexColsText(ix: Index): string {
   return ix.columns.map((c) => c.name + (c.length ? `(${c.length})` : '') + (c.desc ? ' DESC' : '')).join(', ')
+}
+
+function switchToAdmin() {
+  const conn = store.state.connections.find((c) => c.id === connId.value)
+  if (conn) store.openConnDialog(conn)
 }
 
 async function load() {
@@ -328,10 +395,6 @@ async function dropTable() {
   }
 }
 
-function openData() {
-  store.openDataTab(connId.value, db.value, table.value)
-}
-
 async function copyDdl() {
   if (!structure.value) return
   if (await copyText(structure.value.ddl)) ElMessage.success('建表 SQL 已复制')
@@ -350,7 +413,9 @@ onMounted(load)
 }
 .page-head {
   flex: none;
-  padding: 8px 10px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 0 12px;
   border-bottom: 1px solid var(--border);
 }
 .head-row {
@@ -358,6 +423,7 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   min-width: 0;
+  padding-bottom: 6px;
 }
 .page-title {
   display: inline-flex;
@@ -378,6 +444,34 @@ onMounted(load)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.view-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  padding: 6px 10px 7px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.view-tab:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+.view-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 650;
+}
 .inline-banner {
   flex: none;
   margin: 8px 10px 0;
@@ -393,15 +487,12 @@ onMounted(load)
   color: var(--accent);
   cursor: pointer;
   font-size: 11.5px;
+  padding: 0;
+  white-space: nowrap;
 }
-.scroll-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.link-btn:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
 }
 .loading-block {
   display: flex;
@@ -424,13 +515,44 @@ onMounted(load)
     transform: rotate(360deg);
   }
 }
+.pane-fill,
+.pane-data {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+.pane-data {
+  padding: 0;
+}
+.pane-data > :deep(*) {
+  flex: 1;
+  min-height: 0;
+}
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .block {
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
   background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.block.fill {
+  flex: 1;
 }
 .block-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -453,7 +575,9 @@ onMounted(load)
   margin-left: 4px;
 }
 .tbl {
-  overflow-x: auto;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   font-size: 12.5px;
 }
 .tbl-head,
@@ -556,10 +680,44 @@ onMounted(load)
 .icon-btn.sm .el-icon {
   font-size: 13px;
 }
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.meta-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--panel);
+  min-width: 0;
+}
+.meta-item.span2 {
+  grid-column: span 2;
+}
+.meta-label {
+  flex: none;
+  color: var(--text-3);
+  font-size: 11.5px;
+  width: 56px;
+}
+.meta-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text);
+  word-break: break-word;
+}
 .ddl-view {
+  flex: 1;
+  min-height: 0;
   margin: 0;
   padding: 12px 14px;
-  max-height: 380px;
   overflow: auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -567,5 +725,10 @@ onMounted(load)
   background: var(--panel-2);
   color: var(--text);
   white-space: pre;
+}
+@media (max-width: 720px) {
+  .meta-item.span2 {
+    grid-column: auto;
+  }
 }
 </style>

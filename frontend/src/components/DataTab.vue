@@ -1,7 +1,7 @@
 <template>
   <div class="tab-page data-tab">
     <header class="page-head">
-      <div class="head-row">
+      <div v-if="!embedded" class="head-row">
         <span class="page-title">
           <el-icon><Grid /></el-icon>
           <span class="mono">{{ tab.table }}</span>
@@ -45,6 +45,9 @@
         </div>
         <span class="spacer"></span>
         <div class="tool-group">
+          <button v-if="embedded" class="btn sm" title="刷新数据" :disabled="loading" @click="reloadAll">
+            <el-icon><Refresh /></el-icon>刷新
+          </button>
           <div class="search-inline">
             <el-icon><Search /></el-icon>
             <input
@@ -126,6 +129,7 @@
     <div v-if="!writable && !error" class="banner accent inline-banner">
       <el-icon><Lock /></el-icon>
       <span>当前数据源为只读模式：仅可浏览与导出数据，新增 / 修改 / 删除操作已禁用（服务端同样会拒绝）。</span>
+      <button class="link-btn" @click="switchToAdmin">切换到管理模式…</button>
     </div>
     <div v-if="error" class="banner danger inline-banner">
       <el-icon><CircleClose /></el-icon>
@@ -216,7 +220,7 @@ import RowDialog from './RowDialog.vue'
 import { cellText, copyText, downloadBlob, fieldSpecFromColumn, formatDuration, quoteIdent, rowToObject } from '@/utils/format'
 import type { Filter as RowFilter, RowsResult, Sort, Tab, TableStructure, FieldSpec, CellValue } from '@/types'
 
-const props = defineProps<{ tab: Tab }>()
+const props = defineProps<{ tab: Tab; embedded?: boolean }>()
 const connId = computed(() => props.tab.connId)
 const db = computed(() => props.tab.db)
 const table = computed(() => props.tab.table || '')
@@ -548,6 +552,11 @@ async function copySql() {
 
 function openStructure() {
   store.openStructureTab(connId.value, db.value, table.value)
+}
+
+function switchToAdmin() {
+  const c = store.state.connections.find((x) => x.id === connId.value)
+  if (c) store.openConnDialog(c)
 }
 
 onMounted(async () => {
