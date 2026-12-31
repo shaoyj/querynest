@@ -64,6 +64,7 @@ QueryNest v0.1.0 已启动
 
 - 管理模式下可点击「数据库」标题栏的文件夹图标新建数据库（可指定字符集、排序规则）。
 - 在数据库节点 `⋯` 菜单中选择「数据库信息」查看基本信息与建库 SQL；选择「删除数据库…」时需输入完整数据库名确认，系统库（mysql / information_schema / performance_schema / sys）禁止删除。
+- 系统库（mysql / information_schema / performance_schema / sys）默认折叠在列表底部的「系统数据库」中，点击该行展开 / 收起，也可直接搜索库名命中；当前账号没有访问权限的数据库不会展示。
 
 ## 7. SQL 工作台
 

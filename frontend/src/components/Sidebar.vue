@@ -135,65 +135,78 @@
         <div v-else-if="store.state.dbLoading && !store.state.databases.length" class="tree-hint">正在加载数据库…</div>
         <div v-else-if="store.state.dbError" class="tree-hint err">{{ store.state.dbError }}</div>
         <template v-else>
-          <template v-for="db in filteredDbs" :key="db.name">
+          <template v-for="row in dbRows" :key="row.key">
             <div
-              class="db-node"
-              :class="{ active: store.state.activeDb === db.name }"
-              @click="onDbClick(db.name)"
+              v-if="row.toggle"
+              class="sys-toggle"
+              :class="{ open: sysExpanded }"
+              :title="sysExpanded ? '收起系统数据库' : '展开系统数据库'"
+              @click="sysExpanded = !sysExpanded"
             >
-              <el-icon class="chev" :class="{ open: isExpanded(db.name) }"><ArrowRight /></el-icon>
-              <el-icon class="db-icon"><Coin /></el-icon>
-              <span class="node-name ellipsis" :title="`${db.name}（${db.charset} / ${db.collation}）`">{{ db.name }}</span>
-              <span class="db-meta">{{ countLabel(db.name) }}</span>
-              <div class="node-actions" @click.stop>
-                <button v-if="isAdmin" class="icon-btn sm" title="新建表" @click="createTable(db.name)">
-                  <el-icon><Plus /></el-icon>
-                </button>
-                <el-dropdown trigger="click" @command="(cmd: string) => onDbCmd(cmd, db)">
-                  <button class="icon-btn sm" title="更多操作"><el-icon><MoreFilled /></el-icon></button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item command="info">数据库信息</el-dropdown-item>
-                      <el-dropdown-item command="quick">常用语句…</el-dropdown-item>
-                      <el-dropdown-item command="refresh">刷新表列表</el-dropdown-item>
-                      <el-dropdown-item v-if="isAdmin" command="create-table">新建表</el-dropdown-item>
-                      <el-dropdown-item v-if="isAdmin" command="open-sql">在 SQL 工作台打开</el-dropdown-item>
-                      <el-dropdown-item v-if="isAdmin" command="drop" divided>删除数据库…</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-              </div>
+              <el-icon class="chev" :class="{ open: sysExpanded }"><ArrowRight /></el-icon>
+              <span class="sys-label">系统数据库</span>
+              <span class="count">{{ systemDbs.length }}</span>
             </div>
-            <template v-if="isExpanded(db.name)">
-              <div v-if="store.state.objectsLoading[keyOf(db.name)]" class="tree-hint">加载表…</div>
-              <div v-else-if="store.state.objectsError[keyOf(db.name)]" class="tree-hint err">
-                {{ store.state.objectsError[keyOf(db.name)] }}
-              </div>
-              <template v-else>
-                <div
-                  v-for="t in visibleTables(db.name)"
-                  :key="t.name"
-                  class="table-node"
-                  :class="{ active: isActiveTable(db.name, t.name) }"
-                  @click="openTableData(db.name, t.name)"
-                >
-                  <el-icon class="t-icon"><View v-if="t.type === 'VIEW'" /><Grid v-else /></el-icon>
-                  <span class="node-name ellipsis" :title="tableTooltip(t)">{{ t.name }}</span>
-                  <span v-if="t.type === 'VIEW'" class="tag">视图</span>
-                  <div class="node-actions" @click.stop>
-                    <button class="icon-btn sm" title="查看表结构" @click="openStructure(db.name, t.name)">
-                      <el-icon><Setting /></el-icon>
-                    </button>
-                    <button v-if="isAdmin" class="icon-btn sm" title="删除表" @click="dropTable(db.name, t)">
-                      <el-icon><Delete /></el-icon>
-                    </button>
-                  </div>
+            <template v-else-if="row.db">
+              <div
+                class="db-node"
+                :class="{ active: store.state.activeDb === row.db.name }"
+                @click="onDbClick(row.db.name)"
+              >
+                <el-icon class="chev" :class="{ open: isExpanded(row.db.name) }"><ArrowRight /></el-icon>
+                <el-icon class="db-icon"><Coin /></el-icon>
+                <span class="node-name ellipsis" :title="`${row.db.name}（${row.db.charset} / ${row.db.collation}）`">{{ row.db.name }}</span>
+                <span class="db-meta">{{ countLabel(row.db.name) }}</span>
+                <div class="node-actions" @click.stop>
+                  <button v-if="isAdmin" class="icon-btn sm" title="新建表" @click="createTable(row.db.name)">
+                    <el-icon><Plus /></el-icon>
+                  </button>
+                  <el-dropdown trigger="click" @command="(cmd: string) => onDbCmd(cmd, row.db!)">
+                    <button class="icon-btn sm" title="更多操作"><el-icon><MoreFilled /></el-icon></button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="info">数据库信息</el-dropdown-item>
+                        <el-dropdown-item command="quick">常用语句…</el-dropdown-item>
+                        <el-dropdown-item command="refresh">刷新表列表</el-dropdown-item>
+                        <el-dropdown-item v-if="isAdmin" command="create-table">新建表</el-dropdown-item>
+                        <el-dropdown-item v-if="isAdmin" command="open-sql">在 SQL 工作台打开</el-dropdown-item>
+                        <el-dropdown-item v-if="isAdmin" command="drop" divided>删除数据库…</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
-                <div v-if="!visibleTables(db.name).length" class="tree-hint">没有匹配的表</div>
+              </div>
+              <template v-if="isExpanded(row.db.name)">
+                <div v-if="store.state.objectsLoading[keyOf(row.db.name)]" class="tree-hint">加载表…</div>
+                <div v-else-if="store.state.objectsError[keyOf(row.db.name)]" class="tree-hint err">
+                  {{ store.state.objectsError[keyOf(row.db.name)] }}
+                </div>
+                <template v-else>
+                  <div
+                    v-for="t in visibleTables(row.db.name)"
+                    :key="t.name"
+                    class="table-node"
+                    :class="{ active: isActiveTable(row.db.name, t.name) }"
+                    @click="openTableData(row.db.name, t.name)"
+                  >
+                    <el-icon class="t-icon"><View v-if="t.type === 'VIEW'" /><Grid v-else /></el-icon>
+                    <span class="node-name ellipsis" :title="tableTooltip(t)">{{ t.name }}</span>
+                    <span v-if="t.type === 'VIEW'" class="tag">视图</span>
+                    <div class="node-actions" @click.stop>
+                      <button class="icon-btn sm" title="查看表结构" @click="openStructure(row.db.name, t.name)">
+                        <el-icon><Setting /></el-icon>
+                      </button>
+                      <button v-if="isAdmin" class="icon-btn sm" title="删除表" @click="dropTable(row.db.name, t)">
+                        <el-icon><Delete /></el-icon>
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="!visibleTables(row.db.name).length" class="tree-hint">没有匹配的表</div>
+                </template>
               </template>
             </template>
           </template>
-          <div v-if="!filteredDbs.length" class="tree-hint">没有匹配的数据库</div>
+          <div v-if="!dbRows.length" class="tree-hint">没有匹配的数据库</div>
         </template>
       </div>
     </section>
@@ -257,6 +270,7 @@ const CONNS_H_KEY = 'querynest.sidebar.connsHeight'
 
 const filter = ref('')
 const expanded = ref<Set<string>>(new Set())
+const sysExpanded = ref(false)
 const dbDialog = reactive({ visible: false, name: '', charset: 'utf8mb4', collation: '', saving: false })
 const collapsedGroups = ref<Set<string>>(new Set())
 const groupDialog = reactive({ visible: false, mode: 'create' as 'create' | 'rename', id: '', name: '', saving: false })
@@ -334,10 +348,26 @@ const filteredDbNames = computed(() => {
     (d) => d.name.toLowerCase().includes(q) || objectsOf(d.name).some((t) => t.name.toLowerCase().includes(q)),
   )
 })
-const filteredDbs = computed<Database[]>(() => {
-  // 保持展示全部库（即便未展开），搜索时只显示命中的库
+const regularDbs = computed<Database[]>(() => {
   const q = filter.value.trim().toLowerCase()
-  return q ? filteredDbNames.value : store.state.databases
+  const list = store.state.databases.filter((d) => !d.system)
+  return q ? filteredDbNames.value.filter((d) => !d.system) : list
+})
+const systemDbs = computed<Database[]>(() => {
+  const q = filter.value.trim().toLowerCase()
+  const list = store.state.databases.filter((d) => d.system)
+  return q ? filteredDbNames.value.filter((d) => d.system) : list
+})
+// 系统数据库默认折叠；搜索时直接展示命中项，不再额外点击展开
+const dbRows = computed<Array<{ key: string; db: Database | null; toggle: boolean }>>(() => {
+  const rows: Array<{ key: string; db: Database | null; toggle: boolean }> = regularDbs.value.map((db) => ({ key: db.name, db, toggle: false }))
+  if (!systemDbs.value.length) return rows
+  if (!filter.value.trim()) {
+    rows.push({ key: '__sys__', db: null, toggle: true })
+    if (!sysExpanded.value) return rows
+  }
+  for (const db of systemDbs.value) rows.push({ key: db.name, db, toggle: false })
+  return rows
 })
 
 function visibleTables(db: string): Table[] {
@@ -383,9 +413,10 @@ async function onDbClick(db: string) {
 }
 
 watch(
-  () => [store.state.activeConnId, store.state.activeDb] as const,
+  () => [store.state.activeConnId, store.state.activeDb, store.state.databases.length] as const,
   async ([cid, db]) => {
     if (db && cid && store.connEngine(cid) !== 'redis') {
+      if (store.state.databases.some((d) => d.name === db && d.system)) sysExpanded.value = true
       if (!expanded.value.has(db)) {
         expanded.value.add(db)
         expanded.value = new Set(expanded.value)
@@ -401,6 +432,7 @@ watch(
   () => {
     expanded.value = new Set()
     filter.value = ''
+    sysExpanded.value = false
   },
 )
 
@@ -1033,6 +1065,29 @@ async function submitCreateDb() {
   color: var(--danger);
   white-space: normal;
   word-break: break-all;
+}
+.sys-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 550;
+}
+.sys-toggle:hover {
+  background: var(--panel-3);
+}
+.sys-toggle .sys-label {
+  flex: none;
+}
+.sys-toggle .count {
+  flex: none;
+  font-weight: 400;
 }
 .db-node,
 .table-node {

@@ -89,7 +89,7 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/connections/{id}/databases` | MySQL：`{ version, databases: [{ name, charset, collation }] }`；Redis：`{ version: "Redis 7.x.y", databases: [{ name: "0" }, ...] }`（逻辑库数量取自 `CONFIG GET databases`，默认 16 个） |
+| GET | `/api/connections/{id}/databases` | MySQL：`{ version, databases: [{ name, charset, collation, system? }] }`，仅返回当前账号实际可访问的库（拥有全局 `SHOW DATABASES` 但无库访问权限的库会被过滤），系统库（mysql / information_schema / performance_schema / sys）带 `system: true`；Redis：`{ version: "Redis 7.x.y", databases: [{ name: "0" }, ...] }`（逻辑库数量取自 `CONFIG GET databases`，默认 16 个） |
 | POST | `/api/connections/{id}/databases` | `{ name, charset?, collation? }` 创建数据库（需 admin） |
 | DELETE | `/api/connections/{id}/databases/{db}?confirm={db}` | 删除数据库（需 admin、名称精确匹配、系统库禁止） |
 | GET | `/api/connections/{id}/databases/{db}/info` | 库信息与建库 SQL |

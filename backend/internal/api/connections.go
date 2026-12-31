@@ -450,6 +450,9 @@ func (s *Server) handleListDatabases(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
+	for i := range dbs {
+		dbs[i].System = systemDatabases[strings.ToLower(dbs[i].Name)]
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"version": version, "databases": dbs})
 }
 

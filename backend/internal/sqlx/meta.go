@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/go-sql-driver/mysql"
 )
 
-// Database 是一个 schema 的基本信息。
+// Database 是一个 schema 的基本信息。System 由 API 层按系统库名单标记，供界面默认折叠。
 type Database struct {
 	Name      string `json:"name"`
 	Charset   string `json:"charset"`
 	Collation string `json:"collation"`
+	System    bool   `json:"system,omitempty"`
 }
 
 // Table 是表或视图的概要信息。
@@ -77,6 +80,22 @@ func Version(ctx context.Context, db *sql.DB) (string, error) {
 	return v, nil
 }
 
+// canViewDatabase 探测当前账号能否查看指定库。带 LIKE 的 SHOW TABLES 会先做库级权限校验，
+// 无权限时返回 1044；只凭全局 SHOW DATABASES 权限、实际无权访问的库需要据此剔除。
+func canViewDatabase(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SHOW TABLES FROM "+QuoteIdent(name)+" LIKE 'qn-probe-none'")
+	if err != nil {
+		var me *mysql.MySQLError
+		if errors.As(err, &me) && (me.Number == 1044 || me.Number == 1142 || me.Number == 1049) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer rows.Close()
+	return true, rows.Err()
+}
+
+// ListDatabases 返回当前账号实际可访问的数据库（SCHEMATA 在拥有全局 SHOW DATABASES 权限时会列出无权访问的库）。
 func ListDatabases(ctx context.Context, db *sql.DB) ([]Database, error) {
 	rows, err := db.QueryContext(ctx, `SELECT SCHEMA_NAME, COALESCE(DEFAULT_CHARACTER_SET_NAME,''), COALESCE(DEFAULT_COLLATION_NAME,'')
 		FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME`)
@@ -84,15 +103,29 @@ func ListDatabases(ctx context.Context, db *sql.DB) ([]Database, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Database{}
+	all := []Database{}
 	for rows.Next() {
 		var d Database
 		if err := rows.Scan(&d.Name, &d.Charset, &d.Collation); err != nil {
 			return nil, err
 		}
-		out = append(out, d)
+		all = append(all, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	out := make([]Database, 0, len(all))
+	for _, d := range all {
+		ok, err := canViewDatabase(ctx, db, d.Name)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 // DatabaseDDL 返回 SHOW CREATE DATABASE 的语句。

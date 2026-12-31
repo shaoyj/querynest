@@ -142,6 +142,8 @@
 
 该守卫是应用层「防误操作」与「未授权默认只读」的强制边界，不替代 MySQL 账号自身的权限控制。
 
+数据库列表（`sqlx.ListDatabases`）以 `SHOW TABLES FROM db LIKE ...` 逐库校验当前账号的实际访问权限，剔除只凭全局 `SHOW DATABASES` 才能看到、实际无权访问的库（覆盖全局、库级、表级与角色授权）；系统库由 API 标记 `system`，界面默认折叠展示。
+
 Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `SCAN` / `TYPE` / `TTL` / `HGETALL` 等）全模式允许；写入命令（`SET` / `HSET` / `DEL` / `EXPIRE` 等）普通及以上允许；管理命令（`FLUSHDB` / `FLUSHALL` / `CONFIG SET` / `ACL SETUSER` / `EVAL` 等）仅管理允许；`SELECT` / `AUTH` / 事务 / 订阅 / 阻塞弹出 / `SHUTDOWN` / `DEBUG` / `MONITOR` / 客户端连接管理等禁止命令在所有模式都拒绝；带子命令的命令（`CONFIG` / `CLIENT` / `ACL` / `CLUSTER` / `SLOWLOG` / `MEMORY` / `LATENCY`）与 `SORT ... STORE` 按子命令细分；未登记命令保守拒绝。
 
 ## 7. 查询执行与结果安全

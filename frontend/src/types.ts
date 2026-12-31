@@ -58,6 +58,7 @@ export interface Database {
   name: string
   charset: string
   collation: string
+  system?: boolean
 }
 
 export interface Table {
