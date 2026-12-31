@@ -349,6 +349,8 @@ export interface SqlFileContent {
   path: string
   name: string
   content: string
+  size: number
+  modifiedAt: string
 }
 
 export type FieldKind = 'int' | 'string' | 'text' | 'date' | 'json' | 'binary' | 'other'

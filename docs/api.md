@@ -139,8 +139,8 @@ Host 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>` 之一
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/files?dir=` | 列出目录：`{ dir, parent, home, dirs: [{ name, path }], files: [{ name, path, size, modifiedAt }] }`；`dir` 省略或为 `~` 时为用户主目录；仅返回子目录与 `.sql` 文件（忽略隐藏项与非 `.sql` 文件）；目录不存在 404 |
-| POST | `/api/files/save` | `{ dir, name, content, overwrite? }` 保存 `.sql` 文件（内容上限 1MB）；`name` 不能含路径分隔符，缺少扩展名自动补 `.sql`，非 `.sql` 扩展名返回 400；同名且未传 `overwrite: true` 返回 409 `FILE_EXISTS`；成功返回 `{ path, name, savedAt }` |
-| GET | `/api/files/read?path=` | 读取 `.sql` 文件（上限 2MB）返回 `{ path, name, content, size, modifiedAt }`（去除 UTF-8 BOM）；非 `.sql` 返回 400，文件不存在 404 |
+| POST | `/api/files/save` | `{ dir, name, content, overwrite? }` 保存 `.sql` 文件（内容上限 1MB）；`dir` 必填且必须为已存在目录（空值返回 400，不隐式落到主目录）；`name` 不能含路径分隔符，缺少扩展名自动补 `.sql`，非 `.sql` 扩展名返回 400；同名且未传 `overwrite: true` 返回 409 `FILE_EXISTS`；成功返回 `{ path, name, savedAt }` |
+| GET | `/api/files/read?path=` | 读取 `.sql` 文件（上限 2MB）返回 `{ path, name, content, size, modifiedAt }`（去除 UTF-8 BOM）；非 `.sql` 返回 400，路径不是普通文件返回 400，文件不存在 404 |
 
 > 该组接口仅用于 SQL 工作台保存、打开与直接执行本地 SQL 文件，受 `X-App-Token` 与同源校验保护；执行文件内容时仍由前端调用 `POST /api/query`，同样经过权限守卫。
 

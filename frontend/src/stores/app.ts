@@ -119,7 +119,12 @@ export function canAdmin(connId: string): boolean {
 export function applyTheme(theme: 'light' | 'dark') {
   state.theme = theme
   document.documentElement.classList.toggle('dark', theme === 'dark')
-  setPref('querynest.theme', theme)
+  // 主题由 PUT /api/settings 持久化；这里只写 localStorage 供下次挂载前立即应用，避免闪烁
+  try {
+    localStorage.setItem('querynest.theme', theme)
+  } catch {
+    /* ignore quota / privacy mode */
+  }
 }
 
 export async function toggleTheme() {
@@ -230,11 +235,7 @@ export async function selectConnection(id: string) {
   state.activeDb = ''
   state.databases = []
   state.dbError = ''
-  try {
-    setPref('querynest.lastConn', id)
-  } catch {
-    /* ignore */
-  }
+  setPref('querynest.lastConn', id)
   await loadDatabases(id)
 }
 
@@ -249,12 +250,7 @@ export async function loadDatabases(connId: string) {
     state.databases = res.databases
     state.status[connId] = { state: 'ok', version: res.version }
     const conn = state.connections.find((c) => c.id === connId)
-    let saved = ''
-    try {
-      saved = getPref(`querynest.lastDb.${connId}`) || ''
-    } catch {
-      /* ignore */
-    }
+    const saved = getPref(`querynest.lastDb.${connId}`) || ''
     // 默认选中库只从当前账号可访问的数据库中选取，避免把无权访问的默认库设为当前库
     const pick = [state.activeDb, saved, conn?.database || ''].find((n) => n && res.databases.some((d) => d.name === n))
     if (pick) setActiveDb(pick, false)

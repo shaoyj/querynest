@@ -252,7 +252,7 @@
     </el-dialog>
 
     <!-- 保存 / 打开本地 SQL 文件 -->
-    <el-dialog v-model="fileDialog.visible" title="保存 SQL 文件" width="700px" append-to-body :close-on-click-modal="false">
+    <el-dialog v-model="fileDialog.visible" title="保存 / 打开 SQL 文件" width="700px" append-to-body :close-on-click-modal="false">
       <div class="file-dialog">
         <div class="file-loc">
           <button class="btn sm" :disabled="!fileDialog.listing?.parent" title="进入上一级目录" @click="navigateDir(fileDialog.listing?.parent || '')">
@@ -596,7 +596,7 @@ async function loadDir(target: string) {
     fileDialog.value.listing = res
     fileDialog.value.dirInput = res.dir
     fileDialog.value.home = res.home || ''
-    setPref('querynest.sqlDir', res.dir)
+    if (getPref('querynest.sqlDir') !== res.dir) setPref('querynest.sqlDir', res.dir)
   } catch (e) {
     if (seq !== dirSeq) return
     fileDialog.value.listing = null
@@ -638,13 +638,44 @@ async function confirmReplaceEditor(): Promise<boolean> {
   }
 }
 
+// persistSqlFile 调用保存接口；未允许直接覆盖且文件已存在时先确认，取消返回 null。
+async function persistSqlFile(
+  dir: string,
+  name: string,
+  content: string,
+  overwrite: boolean,
+): Promise<{ path: string; name: string } | null> {
+  try {
+    return await api.saveSqlFile({ dir, name, content, overwrite })
+  } catch (e) {
+    if (overwrite || !(e instanceof ApiError) || e.code !== 'FILE_EXISTS') throw e
+    try {
+      await ElMessageBox.confirm(`「${name}」已存在，是否覆盖？`, '覆盖文件', {
+        confirmButtonText: '覆盖',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return null
+    }
+    return api.saveSqlFile({ dir, name, content, overwrite: true })
+  }
+}
+
+function applySavedSql(res: { path: string; name: string }, content: string) {
+  props.tab.filePath = res.path
+  props.tab.title = res.name
+  savedSql.value = content
+  ElMessage.success(`已保存：${res.path}`)
+}
+
 async function saveSqlFile() {
   const content = sql.value
   if (!content.trim()) {
     ElMessage.info('当前没有可保存的 SQL')
     return
   }
-  if (fileDialog.value.saving) return
+  if (fileDialog.value.saving || fileDialog.value.loading) return
   // 输入框可编辑：以输入框当前值为准，避免改完路径未回车仍保存到旧目录
   const dir = (fileDialog.value.dirInput || fileDialog.value.listing?.dir || '').trim()
   if (!dir) {
@@ -658,28 +689,11 @@ async function saveSqlFile() {
   }
   fileDialog.value.saving = true
   try {
-    let res: { path: string; name: string }
-    try {
-      res = await api.saveSqlFile({ dir, name, content, overwrite: false })
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== 'FILE_EXISTS') throw e
-      try {
-        await ElMessageBox.confirm(`「${name}」已存在，是否覆盖？`, '覆盖文件', {
-          confirmButtonText: '覆盖',
-          cancelButtonText: '取消',
-          type: 'warning',
-        })
-      } catch {
-        return
-      }
-      res = await api.saveSqlFile({ dir, name, content, overwrite: true })
-    }
-    props.tab.filePath = res.path
-    props.tab.title = res.name
-    savedSql.value = content
+    const res = await persistSqlFile(dir, name, content, false)
+    if (!res) return
+    applySavedSql(res, content)
     fileDialog.value.name = res.name
     fileDialog.value.visible = false
-    ElMessage.success(`已保存：${res.path}`)
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
@@ -725,15 +739,8 @@ async function onSaveShortcut() {
     return
   }
   try {
-    const res = await api.saveSqlFile({
-      dir: pathDir(filePath),
-      name: pathBase(filePath),
-      content,
-      overwrite: true,
-    })
-    savedSql.value = content
-    props.tab.title = res.name
-    ElMessage.success(`已保存：${res.path}`)
+    const res = await persistSqlFile(pathDir(filePath), pathBase(filePath), content, true)
+    if (res) applySavedSql(res, content)
   } catch (e) {
     ElMessage.error(errorMessage(e))
   }

@@ -177,5 +177,5 @@ Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `S
 - 本地存储：SQLite 单连接 + WAL + 互斥锁，单次写入为本地事务，避免每次操作读写整个 JSON 文件；历史表超过 200 条在同一事务内裁剪。
 - Redis：连接复用与逻辑库分组、哈希 / ZSet 等成对结果用 pipeline 批量回填，键空间 `SCAN` 分页而非 `KEYS *`，键详情按类型限制扫描字段数与数组长度，避免大 key 阻塞。
 - 前端：Monaco 与 Element Plus 按需加载；`DataGrid` 虚拟滚动（固定行高，仅渲染可视区域）；结果与表格数据用普通 `ref` 而非深层 `reactive`；标签页用 `KeepAlive` 保持编辑状态，切换标签不重复执行 SQL；结构信息按 `conn:db` 缓存，表数据通过 `tableRev` 版本号在结构变更后精确刷新；搜索输入防抖。
-- 前端界面偏好（`querynest.*`）写入浏览器 localStorage 并同步到本机 SQLite `settings` 表（`pref:` 前缀，`GET /api/settings` 返回、`PUT /api/settings/prefs` 更新/删除），应用挂载前由服务端恢复，因此更换随机端口或重启后仍保留：侧栏高度、表格列宽、最近数据源与当前库、数据库显示范围（`querynest.dbView.<connId>`：all / pick / hidden）与数据库使用频次（`querynest.dbUsage.<connId>`，用于常用库置顶排序）；显示范围始终与后端返回的可访问库取交集，无权限库在任意模式下都不会出现。
+- 前端界面偏好（`querynest.*`，主题除外）写入浏览器 localStorage 并同步到本机 SQLite `settings` 表（`pref:` 前缀，`GET /api/settings` 返回、`PUT /api/settings/prefs` 更新/删除；同一轮连续写入按微任务合并成一次批量请求），应用挂载前由服务端恢复，因此更换随机端口或重启后仍保留：侧栏高度、表格列宽、最近数据源与当前库、数据库显示范围（`querynest.dbView.<connId>`：all / pick / hidden）与数据库使用频次（`querynest.dbUsage.<connId>`，用于常用库置顶排序）；主题仍由 `PUT /api/settings` 单独持久化，localStorage 仅作挂载前缓存；显示范围始终与后端返回的可访问库取交集，无权限库在任意模式下都不会出现。
 - 实测数据见 [security-performance.md](security-performance.md)。

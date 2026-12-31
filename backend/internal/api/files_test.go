@@ -166,6 +166,11 @@ func TestSQLFilesValidation(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing dir save status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	// 保存目录为空必须显式报错，不得隐式落到用户主目录
+	rec = doFilesReq(t, h, "POST", "/api/files/save", map[string]any{"dir": "  ", "name": "a.sql", "content": "SELECT 1;"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty dir save status=%d body=%s", rec.Code, rec.Body.String())
+	}
 
 	// 保存内容超过 1MB
 	big := strings.Repeat("a", maxSQLSaveBytes+1)
@@ -204,6 +209,15 @@ func TestSQLFilesValidation(t *testing.T) {
 	rec = doFilesReq(t, h, "GET", "/api/files/read?path="+url.QueryEscape(filepath.Join(dir, "missing.sql")), nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("read missing status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// 读取路径指向 .sql 目录：400 而不是 404
+	dirSQL := filepath.Join(dir, "folder.sql")
+	if err := os.Mkdir(dirSQL, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec = doFilesReq(t, h, "GET", "/api/files/read?path="+url.QueryEscape(dirSQL), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("read dir-as-file status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	huge := filepath.Join(dir, "huge.sql")
 	if err := os.WriteFile(huge, bytes.Repeat([]byte("a"), maxSQLReadBytes+1), 0o644); err != nil {

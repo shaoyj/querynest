@@ -150,6 +150,10 @@ func (s *Server) handleSaveSQLFile(w http.ResponseWriter, r *http.Request) {
 		respondError(w, badRequest("SQL 内容超过 1MB，无法保存"))
 		return
 	}
+	if strings.TrimSpace(body.Dir) == "" {
+		respondError(w, badRequest("请选择保存目录"))
+		return
+	}
 	dir, err := resolveLocalPath(body.Dir)
 	if err != nil {
 		respondError(w, err)
@@ -199,8 +203,12 @@ func (s *Server) handleReadSQLFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, err := os.Stat(full)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
 		respondError(w, notFound("文件不存在: "+full))
+		return
+	}
+	if !info.Mode().IsRegular() {
+		respondError(w, badRequest("不是普通文件: "+full))
 		return
 	}
 	if info.Size() > maxSQLReadBytes {

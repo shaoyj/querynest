@@ -146,10 +146,13 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metaResp{Version: s.version, Keyring: s.secrets.KeyringAvailable(), Token: s.token})
 }
 
-const prefKeyPrefix = "querynest."
+const (
+	prefKeyPrefix   = "querynest." // 客户端界面偏好键前缀
+	prefStorePrefix = "pref:"      // SQLite settings 表中界面偏好的存储前缀
+)
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	prefs, err := s.store.SettingsWithPrefix("pref:")
+	prefs, err := s.store.SettingsWithPrefix(prefStorePrefix)
 	if err != nil {
 		respondError(w, err)
 		return
@@ -188,23 +191,25 @@ func (s *Server) handlePutPrefs(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
+	// 先整体校验再写入，避免一批偏好中混入非法项时出现部分生效
 	for k, v := range body.Prefs {
 		if !strings.HasPrefix(k, prefKeyPrefix) || len(k) > 300 {
 			respondError(w, badRequest("无效的界面偏好键"))
 			return
 		}
-		if v == nil {
-			if err := s.store.DeleteSetting("pref:" + k); err != nil {
-				respondError(w, err)
-				return
-			}
-			continue
-		}
-		if len(*v) > 256*1024 {
+		if v != nil && len(*v) > 256*1024 {
 			respondError(w, badRequest("界面偏好内容过大"))
 			return
 		}
-		if err := s.store.SetSetting("pref:"+k, *v); err != nil {
+	}
+	for k, v := range body.Prefs {
+		var err error
+		if v == nil {
+			err = s.store.DeleteSetting(prefStorePrefix + k)
+		} else {
+			err = s.store.SetSetting(prefStorePrefix+k, *v)
+		}
+		if err != nil {
 			respondError(w, err)
 			return
 		}
