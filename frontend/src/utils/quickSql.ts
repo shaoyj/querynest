@@ -1,7 +1,10 @@
-// 内置常用 SQL 模板注册表：每个模板声明参数表单、SQL 生成逻辑与所需权限。
-// 新增模板只需在这里追加一条定义，面板会自动渲染分类、表单与实时 SQL 预览。
+// 内置常用语句模板注册表：每个模板声明参数表单、命令生成逻辑与所需权限。
+// 新增模板只需在这里追加一条定义，面板会自动渲染分类、表单与实时预览。
 
-export type QuickSqlCategoryId = 'account' | 'database' | 'table' | 'dml' | 'ddl' | 'diagnose'
+export type QuickSqlEngine = 'mysql' | 'redis'
+export type QuickSqlCategoryId =
+  | 'account' | 'database' | 'table' | 'dml' | 'ddl' | 'diagnose'
+  | 'redis-browse' | 'redis-data' | 'redis-admin'
 export type QuickSqlRequire = 'read' | 'normal' | 'admin'
 export type QuickSqlFieldType = 'text' | 'password' | 'select' | 'multiselect' | 'textarea' | 'switch'
 export type QuickSqlValues = Record<string, string | string[] | boolean>
@@ -36,11 +39,13 @@ export interface QuickSqlContext {
 export interface QuickSqlTemplate {
   id: string
   category: QuickSqlCategoryId
+  /** 适用数据源引擎，缺省为 mysql */
+  engine?: QuickSqlEngine
   title: string
   desc: string
   icon: string
   requires: QuickSqlRequire
-  /** 只读模板（SHOW / SELECT），执行后无需刷新架构 */
+  /** 只读模板（SHOW / SELECT / 只读命令），执行后无需刷新架构 */
   readonly?: boolean
   /** 破坏性模板，执行前需要二次确认 */
   danger?: boolean
@@ -51,12 +56,14 @@ export interface QuickSqlTemplate {
 
 export interface QuickSqlCategory {
   id: QuickSqlCategoryId
+  /** 所属数据源引擎，缺省为 mysql */
+  engine?: QuickSqlEngine
   title: string
   desc: string
   icon: string
 }
 
-export const QUICK_SQL_CATEGORIES: QuickSqlCategory[] = [
+const MYSQL_CATEGORIES: QuickSqlCategory[] = [
   { id: 'account', title: '账号与权限', desc: '建账号、授权、改密与回收权限', icon: 'Key' },
   { id: 'database', title: '数据库', desc: '新建、调整字符集与删除数据库', icon: 'Coin' },
   { id: 'table', title: '表与结构', desc: '新建表、复制结构与清理表', icon: 'Grid' },
@@ -64,6 +71,33 @@ export const QUICK_SQL_CATEGORIES: QuickSqlCategory[] = [
   { id: 'ddl', title: 'DDL 结构变更', desc: '改字段、调属性、加删索引与表定义变更', icon: 'Tools' },
   { id: 'diagnose', title: '诊断与查询', desc: '表体积、连接进程与服务器状态', icon: 'Odometer' },
 ]
+
+const REDIS_CATEGORIES: QuickSqlCategory[] = [
+  { id: 'redis-browse', engine: 'redis', title: '键与浏览', desc: '扫描键、查看类型与过期时间', icon: 'Search' },
+  { id: 'redis-data', engine: 'redis', title: '数据读写', desc: '读取或修改字符串、哈希、列表与集合', icon: 'EditPen' },
+  { id: 'redis-admin', engine: 'redis', title: '运维与诊断', desc: '服务器信息、配置、连接与慢日志', icon: 'Odometer' },
+]
+
+export const QUICK_SQL_CATEGORIES: QuickSqlCategory[] = [...MYSQL_CATEGORIES, ...REDIS_CATEGORIES]
+
+/** 模板/分类所属引擎（缺省 mysql），用于按当前数据源过滤常用语句。 */
+export function engineOfCategory(cat: QuickSqlCategory): QuickSqlEngine {
+  return cat.engine || 'mysql'
+}
+
+export function templateEngine(tpl: QuickSqlTemplate): QuickSqlEngine {
+  return tpl.engine || 'mysql'
+}
+
+/** 返回指定引擎的分类，Redis 数据源不会展示 MySQL 模板与分类。 */
+export function categoriesForEngine(engine: QuickSqlEngine): QuickSqlCategory[] {
+  return QUICK_SQL_CATEGORIES.filter((c) => engineOfCategory(c) === engine)
+}
+
+/** 返回指定引擎的模板列表，用于按当前数据源过滤常用语句。 */
+export function templatesForEngine(engine: QuickSqlEngine): QuickSqlTemplate[] {
+  return QUICK_SQL_TEMPLATES.filter((t) => templateEngine(t) === engine)
+}
 
 export const REQUIRE_LABEL: Record<QuickSqlRequire, string> = {
   read: '只读可用',
@@ -97,6 +131,48 @@ export function randomPassword(len = 14): string {
   crypto.getRandomValues(buf)
   return Array.from(buf, (n) => chars[n % chars.length]).join('')
 }
+
+// ---------- Redis 命令辅助 ----------
+
+/** 把参数值编码为 redis-cli 风格命令行参数：安全字符直出，含空白/引号/反斜杠时用双引号转义。 */
+function redisArg(value: string): string {
+  const raw = value.trim()
+  if (!raw) return '""'
+  if (/^[^\s"'\\]+$/.test(raw)) return raw
+  return (
+    '"' +
+    raw
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t') +
+    '"'
+  )
+}
+
+function redisKeyRule(label = '键名') {
+  return (value: string): string => {
+    const t = value.trim()
+    if (!t) return `请输入${label}`
+    if (t.length > 512) return `${label}不能超过 512 个字符`
+    if (/[\u0000-\u001f\u007f]/.test(t)) return `${label}不能包含控制字符`
+    return ''
+  }
+}
+
+function redisIntRule(label: string, allowNegative = true, allowEmpty = false) {
+  return (value: string): string => {
+    const t = value.trim()
+    if (!t && allowEmpty) return ''
+    if (!/^-?\d+$/.test(t)) return `${label}必须是整数`
+    if (!allowNegative && t.startsWith('-')) return `${label}不能为负数`
+    if (!allowEmpty && !t) return `请输入${label}`
+    return ''
+  }
+}
+
+const REDIS_CONFIG_PARAM = /^[A-Za-z][A-Za-z0-9_-]*$/
 
 // ---------- 参数校验 ----------
 
@@ -1300,6 +1376,352 @@ export const QUICK_SQL_TEMPLATES: QuickSqlTemplate[] = [
         "  'max_connections', 'slow_query_log', 'long_query_time', 'datadir'",
         ');',
       ].join('\n'),
+  },
+
+  // ---------- Redis：键与浏览 ----------
+  {
+    id: 'redis-scan',
+    engine: 'redis',
+    category: 'redis-browse',
+    title: '按键模式扫描键',
+    desc: '用 SCAN 渐进式遍历匹配模式的键，避免 KEYS 阻塞',
+    icon: 'Search',
+    requires: 'read',
+    readonly: true,
+    keywords: 'scan keys 键 扫描 遍历 匹配 pattern',
+    fields: [
+      {
+        key: 'pattern',
+        label: '匹配模式',
+        placeholder: '例如 user:* 或 *',
+        required: true,
+        default: '*',
+        hint: '支持 glob 通配：* 任意字符、? 单字符、[abc] 字符集',
+        validate: (value) => (/[\u0000-\u001f]/.test(value) ? '匹配模式不能包含控制字符' : ''),
+      },
+      {
+        key: 'count',
+        label: '每次扫描数量',
+        type: 'select',
+        default: '100',
+        options: ['100', '500', '1000'].map((n) => ({ label: `${n} 个`, value: n })),
+      },
+    ],
+    build: (v) => `SCAN 0 MATCH ${redisArg(sv(v, 'pattern') || '*')} COUNT ${parseInt(sv(v, 'count'), 10) || 100}`,
+  },
+  {
+    id: 'redis-type',
+    engine: 'redis',
+    category: 'redis-browse',
+    title: '查看键类型',
+    desc: '查看指定键的数据类型（string / hash / list / set / zset 等）',
+    icon: 'Files',
+    requires: 'read',
+    readonly: true,
+    keywords: 'type 类型 键 key',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() }],
+    build: (v) => `TYPE ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-ttl',
+    engine: 'redis',
+    category: 'redis-browse',
+    title: '查看键过期时间',
+    desc: '查看键剩余生存时间（秒）；永不过期为 -1，不存在为 -2',
+    icon: 'Odometer',
+    requires: 'read',
+    readonly: true,
+    keywords: 'ttl 过期 时间 expire 键 key',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() }],
+    build: (v) => `TTL ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-dbsize',
+    engine: 'redis',
+    category: 'redis-browse',
+    title: '统计当前库键数量',
+    desc: '返回当前逻辑库中的键总数',
+    icon: 'Histogram',
+    requires: 'read',
+    readonly: true,
+    keywords: 'dbsize 数量 统计 键 count',
+    fields: [],
+    build: () => 'DBSIZE',
+  },
+
+  // ---------- Redis：数据读写 ----------
+  {
+    id: 'redis-get',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '读取字符串值',
+    desc: 'GET 读取指定键的字符串内容',
+    icon: 'Document',
+    requires: 'read',
+    readonly: true,
+    keywords: 'get 读取 字符串 string 键 key',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1:name', required: true, default: 'user:1:name', validate: redisKeyRule() }],
+    build: (v) => `GET ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-hgetall',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '查看哈希全部字段',
+    desc: 'HGETALL 读取哈希键的所有字段与值',
+    icon: 'List',
+    requires: 'read',
+    readonly: true,
+    keywords: 'hgetall 哈希 hash 字段 field 读取',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() }],
+    build: (v) => `HGETALL ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-lrange',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '查看列表区间',
+    desc: 'LRANGE 按下标范围读取列表元素',
+    icon: 'List',
+    requires: 'read',
+    readonly: true,
+    keywords: 'lrange 列表 list 区间 range',
+    fields: [
+      { key: 'key', label: '键名', placeholder: '例如 queue:jobs', required: true, default: 'queue:jobs', validate: redisKeyRule() },
+      { key: 'start', label: '起始下标', required: true, default: '0', validate: redisIntRule('起始下标') },
+      { key: 'stop', label: '结束下标', required: true, default: '-1', hint: '-1 表示最后一个元素', validate: redisIntRule('结束下标') },
+    ],
+    build: (v) => `LRANGE ${redisArg(sv(v, 'key'))} ${parseInt(sv(v, 'start'), 10) || 0} ${parseInt(sv(v, 'stop'), 10) || 0}`,
+  },
+  {
+    id: 'redis-smembers',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '查看集合成员',
+    desc: 'SMEMBERS 读取集合中的全部成员',
+    icon: 'Grid',
+    requires: 'read',
+    readonly: true,
+    keywords: 'smembers 集合 set 成员',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 tags:article:1', required: true, default: 'tags:article:1', validate: redisKeyRule() }],
+    build: (v) => `SMEMBERS ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-set',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '写入字符串值',
+    desc: 'SET 写入字符串，可选设置过期秒数',
+    icon: 'EditPen',
+    requires: 'normal',
+    keywords: 'set 写入 字符串 string 过期 ex',
+    fields: [
+      { key: 'key', label: '键名', placeholder: '例如 user:1:name', required: true, default: 'user:1:name', validate: redisKeyRule() },
+      { key: 'value', label: '值', placeholder: '例如 张三', wide: true, default: '' },
+      {
+        key: 'ttl',
+        label: '过期秒数（可选）',
+        placeholder: '留空表示不过期',
+        default: '',
+        validate: redisIntRule('过期秒数', false, true),
+      },
+    ],
+    build: (v) => {
+      const ttl = sv(v, 'ttl')
+      return `SET ${redisArg(sv(v, 'key'))} ${redisArg(sv(v, 'value'))}${ttl ? ` EX ${parseInt(ttl, 10)}` : ''}`
+    },
+  },
+  {
+    id: 'redis-hset',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '写入哈希字段',
+    desc: 'HSET 为哈希键写入单个字段',
+    icon: 'EditPen',
+    requires: 'normal',
+    keywords: 'hset 哈希 hash 字段 field 写入',
+    fields: [
+      { key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() },
+      { key: 'field', label: '字段名', placeholder: '例如 name', required: true, default: 'name' },
+      { key: 'value', label: '字段值', placeholder: '例如 张三', wide: true, default: '' },
+    ],
+    build: (v) => `HSET ${redisArg(sv(v, 'key'))} ${redisArg(sv(v, 'field'))} ${redisArg(sv(v, 'value'))}`,
+  },
+  {
+    id: 'redis-expire',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '设置键过期时间',
+    desc: 'EXPIRE 为已存在的键设置过期秒数',
+    icon: 'Odometer',
+    requires: 'normal',
+    keywords: 'expire 过期 ttl 时间',
+    fields: [
+      { key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() },
+      { key: 'seconds', label: '过期秒数', required: true, default: '3600', validate: redisIntRule('过期秒数', false) },
+    ],
+    build: (v) => `EXPIRE ${redisArg(sv(v, 'key'))} ${parseInt(sv(v, 'seconds'), 10) || 3600}`,
+  },
+  {
+    id: 'redis-del',
+    engine: 'redis',
+    category: 'redis-data',
+    title: '删除键',
+    desc: 'DEL 删除指定键，执行前会再次确认',
+    icon: 'Delete',
+    requires: 'normal',
+    danger: true,
+    keywords: 'del 删除 delete 键 key',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() }],
+    build: (v) => `DEL ${redisArg(sv(v, 'key'))}`,
+  },
+
+  // ---------- Redis：运维与诊断 ----------
+  {
+    id: 'redis-info',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '查看服务器信息',
+    desc: 'INFO 按分区查看版本、内存、连接、复制等运行信息',
+    icon: 'Monitor',
+    requires: 'read',
+    readonly: true,
+    keywords: 'info 服务器 信息 状态 版本 memory clients stats replication keyspace',
+    fields: [
+      {
+        key: 'section',
+        label: '信息分区',
+        type: 'select',
+        default: 'server',
+        options: [
+          { label: 'server · 服务器与版本', value: 'server' },
+          { label: 'clients · 连接客户端', value: 'clients' },
+          { label: 'memory · 内存使用', value: 'memory' },
+          { label: 'stats · 运行统计', value: 'stats' },
+          { label: 'replication · 主从复制', value: 'replication' },
+          { label: 'persistence · 持久化', value: 'persistence' },
+          { label: 'keyspace · 各逻辑库键统计', value: 'keyspace' },
+        ],
+      },
+    ],
+    build: (v) => `INFO ${sv(v, 'section') || 'server'}`,
+  },
+  {
+    id: 'redis-config-get',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '查看配置项',
+    desc: 'CONFIG GET 查看指定配置参数的当前值',
+    icon: 'Setting',
+    requires: 'read',
+    readonly: true,
+    keywords: 'config get 配置 参数 maxmemory',
+    fields: [
+      {
+        key: 'param',
+        label: '配置参数',
+        placeholder: '例如 maxmemory',
+        required: true,
+        default: 'maxmemory',
+        hint: '支持通配符，如 maxmemory-*',
+        validate: (value) => (value.trim() && !/^[A-Za-z0-9_*-]+$/.test(value.trim()) ? '配置参数格式不正确' : ''),
+      },
+    ],
+    build: (v) => `CONFIG GET ${redisArg(sv(v, 'param'))}`,
+  },
+  {
+    id: 'redis-client-list',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '查看客户端连接',
+    desc: 'CLIENT LIST 列出当前连接到 Redis 的客户端',
+    icon: 'Connection',
+    requires: 'read',
+    readonly: true,
+    keywords: 'client list 客户端 连接 会话',
+    fields: [],
+    build: () => 'CLIENT LIST',
+  },
+  {
+    id: 'redis-slowlog',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '查看慢查询日志',
+    desc: 'SLOWLOG GET 查看最近的慢命令记录',
+    icon: 'Odometer',
+    requires: 'read',
+    readonly: true,
+    keywords: 'slowlog 慢查询 慢日志 性能',
+    fields: [
+      {
+        key: 'count',
+        label: '条数',
+        type: 'select',
+        default: '10',
+        options: ['10', '20', '50'].map((n) => ({ label: `${n} 条`, value: n })),
+      },
+    ],
+    build: (v) => `SLOWLOG GET ${parseInt(sv(v, 'count'), 10) || 10}`,
+  },
+  {
+    id: 'redis-memory-usage',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '查看键内存占用',
+    desc: 'MEMORY USAGE 估算指定键及其值占用的内存字节数',
+    icon: 'Coin',
+    requires: 'read',
+    readonly: true,
+    keywords: 'memory usage 内存 占用 键 key',
+    fields: [{ key: 'key', label: '键名', placeholder: '例如 user:1', required: true, default: 'user:1', validate: redisKeyRule() }],
+    build: (v) => `MEMORY USAGE ${redisArg(sv(v, 'key'))}`,
+  },
+  {
+    id: 'redis-config-set',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '修改配置项',
+    desc: 'CONFIG SET 在运行时修改 Redis 配置，仅管理模式可用',
+    icon: 'Tools',
+    requires: 'admin',
+    keywords: 'config set 修改 配置 参数',
+    fields: [
+      {
+        key: 'param',
+        label: '配置参数',
+        placeholder: '例如 maxmemory-policy',
+        required: true,
+        default: 'maxmemory-policy',
+        validate: (value) => (value.trim() && !REDIS_CONFIG_PARAM.test(value.trim()) ? '配置参数只能包含字母、数字、下划线与连字符' : ''),
+      },
+      { key: 'value', label: '配置值', placeholder: '例如 allkeys-lru', required: true, default: 'allkeys-lru', wide: true },
+    ],
+    build: (v) => `CONFIG SET ${redisArg(sv(v, 'param'))} ${redisArg(sv(v, 'value'))}`,
+  },
+  {
+    id: 'redis-bgsave',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '触发后台持久化',
+    desc: 'BGSAVE 在后台生成 RDB 快照，仅管理模式可用',
+    icon: 'Refresh',
+    requires: 'admin',
+    keywords: 'bgsave 持久化 快照 rdb 备份',
+    fields: [],
+    build: () => 'BGSAVE',
+  },
+  {
+    id: 'redis-flushdb',
+    engine: 'redis',
+    category: 'redis-admin',
+    title: '清空当前逻辑库',
+    desc: 'FLUSHDB 删除当前逻辑库的全部键，不可恢复；仅管理模式可用',
+    icon: 'Delete',
+    requires: 'admin',
+    danger: true,
+    keywords: 'flushdb 清空 删除 全部 键',
+    fields: [],
+    build: () => 'FLUSHDB',
   },
 ]
 

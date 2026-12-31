@@ -73,6 +73,12 @@
     <button class="btn primary sm" :disabled="!conn" @click="newTab">
       <el-icon><Key v-if="isRedis" /><EditPen v-else /></el-icon>{{ isRedis ? 'Redis 控制台' : '新建查询' }}
     </button>
+    <button class="btn sm ghost shortcuts-btn" title="查看并自定义快捷键" @click="openShortcutDialog">
+      <el-icon><Operation /></el-icon>快捷键
+    </button>
+    <button class="icon-btn" title="启动端口设置（配置下次启动优先使用的端口）" @click="openPortDialog">
+      <el-icon><Setting /></el-icon>
+    </button>
     <button
       class="icon-btn"
       :title="store.state.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
@@ -80,14 +86,37 @@
     >
       <el-icon><Sunny v-if="store.state.theme === 'dark'" /><Moon v-else /></el-icon>
     </button>
+
+    <el-dialog v-model="portVisible" title="启动端口" width="420px" append-to-body :close-on-click-modal="false">
+      <div class="port-dialog">
+        <div class="port-current">
+          <span class="port-label">当前运行端口</span>
+          <span class="port-value">{{ currentPort }}</span>
+        </div>
+        <el-form label-position="top" @submit.prevent="savePort">
+          <el-form-item label="下次启动优先使用的端口">
+            <el-input v-model="portDraft" placeholder="留空恢复默认（54321）" clearable maxlength="5" @keyup.enter="savePort" />
+          </el-form-item>
+        </el-form>
+        <p class="port-hint">
+          保存后下次启动优先使用该端口；若端口已被占用，会自动顺延尝试后续端口。有效范围 1024–65535，留空恢复默认 54321。
+        </p>
+      </div>
+      <template #footer>
+        <button class="btn sm" @click="portVisible = false">取消</button>
+        <button class="btn primary sm" @click="savePort">保存</button>
+      </template>
+    </el-dialog>
   </header>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Edit, Plus, Refresh, EditPen, Key, Sunny, Moon } from '@element-plus/icons-vue'
+import { computed, ref } from 'vue'
+import { Edit, Plus, Refresh, EditPen, Key, Sunny, Moon, Operation, Setting } from '@element-plus/icons-vue'
 import * as store from '@/stores/app'
 import BrandLogo from '@/components/BrandLogo.vue'
+import { getPref, removePref, setPref } from '@/utils/prefs'
+import { openShortcutDialog } from '@/utils/shortcuts'
 
 const conn = computed(() => store.activeConn.value)
 const isRedis = computed(() => store.engineOf(conn.value) === 'redis')
@@ -129,6 +158,34 @@ async function doPing() {
   const res = await store.pingConnection(conn.value.id)
   if (res.ok) ElMessage.success(`${res.message}${res.version ? ' · ' + res.version : ''}`)
   else ElMessage.error(res.message)
+}
+
+const PORT_PREF = 'querynest.listenPort'
+const currentPort = computed(() => window.location.port || (window.location.protocol === 'https:' ? '443' : '80'))
+const portVisible = ref(false)
+const portDraft = ref('')
+
+function openPortDialog() {
+  portDraft.value = getPref(PORT_PREF) || ''
+  portVisible.value = true
+}
+
+function savePort() {
+  const raw = portDraft.value.trim()
+  if (!raw) {
+    removePref(PORT_PREF)
+    portVisible.value = false
+    ElMessage.success('已恢复默认启动端口（54321），下次启动生效')
+    return
+  }
+  const port = Number(raw)
+  if (!/^\d{1,5}$/.test(raw) || port < 1024 || port > 65535) {
+    ElMessage.warning('端口必须是 1024–65535 的整数')
+    return
+  }
+  setPref(PORT_PREF, String(port))
+  portVisible.value = false
+  ElMessage.success(`已保存，下次启动将优先使用端口 ${port}`)
 }
 
 function newTab() {
@@ -243,5 +300,40 @@ function newTab() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.shortcuts-btn {
+  gap: 4px;
+}
+.shortcuts-btn .el-icon {
+  font-size: 13px;
+}
+.port-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.port-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+}
+.port-label {
+  color: var(--text-2);
+}
+.port-value {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+}
+.port-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3);
 }
 </style>

@@ -16,6 +16,9 @@
       <el-select v-model="timeoutSec" size="small" style="width: 80px" :disabled="running">
         <el-option v-for="n in TIMEOUTS" :key="n" :label="`${n} 秒`" :value="n" />
       </el-select>
+      <button class="btn sm" title="内置常用语句：选择 Redis 命令模板并直接执行" @click="openQuick">
+        <el-icon><Notebook /></el-icon>常用语句
+      </button>
       <button class="btn sm" title="命令执行历史" @click="openHistory"><el-icon><Clock /></el-icon>历史</button>
       <button class="btn sm" :disabled="!exchanges.length" title="清空本次会话输出" @click="clearAll">
         <el-icon><Delete /></el-icon>清空
@@ -128,7 +131,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, reactive, ref } from 'vue'
 import {
-  CaretRight, CircleClose, Clock, Delete, DocumentCopy, Monitor,
+  CaretRight, CircleClose, Clock, Delete, DocumentCopy, Monitor, Notebook,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
@@ -288,6 +291,10 @@ async function cancel() {
   } catch (e) {
     ElMessage.error(errorMessage(e))
   }
+}
+
+function openQuick() {
+  store.openQuickSql('', dbSel.value || '0')
 }
 
 function applyTemplate(tpl: string) {

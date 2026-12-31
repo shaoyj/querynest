@@ -16,6 +16,7 @@
 | [seo.md](seo.md) | SEO 元信息（meta / JSON-LD / robots / manifest）、社交封面、GitHub Pages 静态官网与仓库 About / Topics 配置 |
 | [index.html](index.html) | GitHub Pages 官网首页（纯静态单页，入口 `/docs`）；配套 `.nojekyll`、`robots.txt`、`sitemap.xml` |
 | [assets/logo.svg](assets/logo.svg) | QueryNest 品牌 Logo（图标、字标与 PNG 见同目录） |
+| [assets/screenshot-sql.png](assets/screenshot-sql.png) | 真实界面截图：深色主题 SQL 工作台（README 顶部与官网展示区引用） |
 | [../LICENSE](../LICENSE) | MIT 许可证 |
 | [../scripts/build.sh](../scripts/build.sh) | 一键构建（前端 + 跨平台 Go 可执行文件） |
 | [../scripts/dev.sh](../scripts/dev.sh) | 本地开发环境 |

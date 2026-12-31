@@ -40,6 +40,7 @@ declare module 'vue' {
     RedisKeyTab: typeof import('./components/RedisKeyTab.vue')['default']
     RedisReplyView: typeof import('./components/RedisReplyView.vue')['default']
     RowDialog: typeof import('./components/RowDialog.vue')['default']
+    ShortcutDialog: typeof import('./components/ShortcutDialog.vue')['default']
     Sidebar: typeof import('./components/Sidebar.vue')['default']
     SqlTab: typeof import('./components/SqlTab.vue')['default']
     StatusBar: typeof import('./components/StatusBar.vue')['default']

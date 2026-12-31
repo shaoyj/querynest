@@ -40,6 +40,8 @@ export const state = reactive({
   sqlTablesLoading: {} as Record<string, boolean>,
   quickSql: { visible: false, seq: 0, template: '', db: '' },
   sqlInject: { tabKey: '', sql: '', seq: 0 },
+  // 智能执行（光标处最近完整 SQL）由全局快捷键触发，经该信号送达当前 SQL 标签页
+  smartRun: { seq: 0 },
   connDialog: { visible: false, editing: null as Connection | null },
   tableDialog: { visible: false, db: '' },
   ddlDialog: { visible: false, title: '', sql: [] as string[], confirmText: '执行', onConfirm: null as null | (() => Promise<void>) },
@@ -396,6 +398,11 @@ export function openQuickSql(template = '', db = '') {
 
 export function closeQuickSql() {
   state.quickSql.visible = false
+}
+
+// requestSmartRun 通知当前 SQL 标签页执行「智能执行」：先高亮光标处最近完整 SQL，再按一次才执行。
+export function requestSmartRun() {
+  state.smartRun.seq += 1
 }
 
 // injectSql 把 SQL 写入指定 SQL 标签页的编辑器（替代 ref 透传，面板与标签页解耦）。

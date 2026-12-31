@@ -1,5 +1,6 @@
 // QueryNest：本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）。
-// 启动后在 127.0.0.1 的随机端口提供本地 API 与嵌入的前端界面，并自动打开默认浏览器。
+// 启动后在 127.0.0.1 的默认端口 54321 提供本地 API 与嵌入的前端界面，端口被占用时顺延尝试后续端口，
+// 可用 -port 或界面保存的「下次启动端口」指定首选端口，启动后自动打开默认浏览器。
 package main
 
 import (
@@ -16,6 +17,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,8 +32,16 @@ import (
 // version 可通过 -ldflags "-X main.version=x.y.z" 注入。
 var version = "0.1.0"
 
+const (
+	defaultPort    = 54321
+	portScanWindow = 20   // 首选端口被占用时最多顺延尝试的端口数
+	minUserPort    = 1024 // 界面可配置的端口下限
+	// 界面「下次启动端口」通过偏好接口保存（settings 表统一加 pref: 前缀）。
+	savedPortPref = "pref:querynest.listenPort"
+)
+
 func main() {
-	port := flag.Int("port", 0, "监听端口；默认使用随机可用端口")
+	port := flag.Int("port", 0, "监听端口；不传时优先使用界面保存的启动端口，否则从默认端口 54321 开始")
 	noBrowser := flag.Bool("no-browser", false, "启动后不自动打开浏览器")
 	dataDir := flag.String("data-dir", "", "配置与密钥存放目录（默认使用系统用户配置目录）")
 	flag.Parse()
@@ -59,21 +70,14 @@ func main() {
 		log.Fatalf("初始化密码存储失败: %v", err)
 	}
 
-	addr := "127.0.0.1:0"
-	if *port > 0 {
-		addr = fmt.Sprintf("127.0.0.1:%d", *port)
+	if *port < 0 || *port > 65535 {
+		log.Fatalf("无效的监听端口: %d（有效范围 1-65535）", *port)
 	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		if *port > 0 {
-			log.Printf("端口 %d 不可用（%v），改用随机端口", *port, err)
-			ln, err = net.Listen("tcp", "127.0.0.1:0")
-		}
-		if err != nil {
-			log.Fatalf("监听本地端口失败: %v", err)
-		}
+	preferred, source := preferredPort(*port, store)
+	ln, listenAddr := listenOnPreferredPort(preferred)
+	if source != "默认端口" {
+		log.Printf("首选端口 %d（%s），实际监听 %s", preferred, source, listenAddr)
 	}
-	listenAddr := ln.Addr().String()
 	url := "http://" + listenAddr + "/"
 
 	// 默认每次启动生成随机令牌；仅开发联调时可通过 QUERYNEST_TOKEN 固定（见 scripts/dev.sh）。
@@ -137,6 +141,52 @@ func main() {
 	_ = httpServer.Shutdown(ctx)
 	srv.Close()
 	fmt.Println("已释放连接并退出")
+}
+
+// preferredPort 解析首选监听端口：命令行 -port 优先，其次界面保存的「下次启动端口」，最后使用默认端口。
+func preferredPort(flagPort int, store *config.Store) (int, string) {
+	if flagPort > 0 {
+		return flagPort, "命令行 -port"
+	}
+	raw := strings.TrimSpace(store.Setting(savedPortPref))
+	if raw == "" {
+		return defaultPort, "默认端口"
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < minUserPort || p > 65535 {
+		log.Printf("已保存的启动端口 %q 无效，改用默认端口 %d", raw, defaultPort)
+		return defaultPort, "默认端口"
+	}
+	return p, "界面保存的启动端口"
+}
+
+// listenOnPreferredPort 优先监听首选端口；被占用时顺延尝试后续端口，均不可用时回退系统随机端口。
+func listenOnPreferredPort(preferred int) (net.Listener, string) {
+	last := preferred + portScanWindow - 1
+	if last > 65535 {
+		last = 65535
+	}
+	var firstErr error
+	for p := preferred; p <= last; p++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", p)
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			if p != preferred {
+				log.Printf("端口 %d 不可用（%v），已改用端口 %d", preferred, firstErr, p)
+			}
+			return ln, addr
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("监听本地端口失败（首选端口 %d 不可用：%v）：%v", preferred, firstErr, err)
+	}
+	addr := ln.Addr().String()
+	log.Printf("端口 %d-%d 均不可用（%v），已回退随机端口 %s", preferred, last, firstErr, addr)
+	return ln, addr
 }
 
 // runMCPBridge 作为 stdio MCP 服务运行：从运行时文件（或环境变量）读取本地服务地址与令牌。

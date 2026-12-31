@@ -12,12 +12,12 @@
         <div class="qs-mark"><el-icon><Notebook /></el-icon></div>
         <div class="qs-head-main">
           <div class="qs-title">常用语句</div>
-          <div class="qs-sub">选一个模板，填好参数，直接执行 — 不用记 SQL 语法</div>
+          <div class="qs-sub">{{ engine === 'redis' ? '选一个 Redis 命令模板，填好参数，直接执行 — 不用记命令语法' : '选一个模板，填好参数，直接执行 — 不用记 SQL 语法' }}</div>
         </div>
         <div v-if="conn" class="qs-ctx">
           <span class="tag" :class="store.modeClass(conn.accessMode)">{{ store.modeLabel(conn.accessMode) }}模式</span>
           <span class="tag qs-ctx-conn" :title="conn.name">{{ conn.name }}</span>
-          <span v-if="execDb" class="tag accent"><el-icon><Coin /></el-icon>{{ execDb }}</span>
+          <span v-if="execDb" class="tag accent"><el-icon><Coin /></el-icon>{{ engine === 'redis' ? `db${execDb}` : execDb }}</span>
         </div>
         <button class="icon-btn" title="关闭（Esc）" @click="visible = false"><el-icon><Close /></el-icon></button>
       </header>
@@ -26,7 +26,7 @@
         <!-- 左侧：分类 + 模板列表 -->
         <aside class="qs-side">
           <div class="qs-search">
-            <el-input v-model="search" placeholder="搜索模板，如 账号 / 索引 / 表" clearable size="small">
+            <el-input v-model="search" :placeholder="engine === 'redis' ? '搜索模板，如 扫描 / 哈希 / 慢日志' : '搜索模板，如 账号 / 索引 / 表'" clearable size="small">
               <template #prefix><el-icon><Search /></el-icon></template>
             </el-input>
           </div>
@@ -55,6 +55,9 @@
                 <el-icon class="qs-group-chev"><ArrowDown /></el-icon>
               </component>
               <div v-show="groupOpen(g.cat.id)" class="qs-group-body">
+                <div class="qs-group-label">
+                  <span class="qs-group-dot"></span>{{ g.cat.title }}
+                </div>
                 <button
                   v-for="t in g.items"
                   :key="t.id"
@@ -169,10 +172,10 @@
 
             <div class="qs-preview">
               <div class="qs-preview-head">
-                <span class="qs-preview-title"><el-icon><Document /></el-icon>SQL 预览</span>
-                <span class="qs-preview-meta">{{ stmtCount }} 条语句</span>
+                <span class="qs-preview-title"><el-icon><Document /></el-icon>{{ engine === 'redis' ? '命令预览' : 'SQL 预览' }}</span>
+                <span class="qs-preview-meta">{{ stmtCount }} 条{{ engine === 'redis' ? '命令' : '语句' }}</span>
                 <span class="spacer"></span>
-                <button class="btn sm ghost" :disabled="!sql" title="复制 SQL" @click="copySql">
+                <button class="btn sm ghost" :disabled="!sql" :title="engine === 'redis' ? '复制命令' : '复制 SQL'" @click="copySql">
                   <el-icon><CopyDocument /></el-icon>复制
                 </button>
               </div>
@@ -190,6 +193,7 @@
                   <button class="icon-btn sm" title="关闭结果" @click="result = null"><el-icon><Close /></el-icon></button>
                 </div>
                 <div v-if="result.error" class="qs-res-err">{{ result.error }}</div>
+                <pre v-if="result.replyText" class="qs-res-reply">{{ result.replyText }}</pre>
                 <div v-for="(r, i) in result.items" :key="i" class="qs-res-item">
                   <span class="tag" :class="r.kind === 'rows' ? 'accent' : 'success'">
                     {{ r.type || (r.kind === 'rows' ? 'SELECT' : 'OK') }}
@@ -214,7 +218,7 @@
               <template v-else>Ctrl/⌘ + Enter 直接执行</template>
             </div>
             <span class="spacer"></span>
-            <button class="btn" :disabled="!sql || executing" title="写入 SQL 编辑器后再执行" @click="insertToEditor">
+            <button v-if="engine === 'mysql'" class="btn" :disabled="!sql || executing" title="写入 SQL 编辑器后再执行" @click="insertToEditor">
               <el-icon><EditPen /></el-icon>插入编辑器
             </button>
             <button class="btn primary qs-run" :disabled="!canRun || executing" :title="runTitle" @click="execute">
@@ -223,6 +227,13 @@
               {{ executing ? '执行中…' : tpl.danger ? '确认并执行' : '直接执行' }}
             </button>
           </footer>
+        </section>
+        <section v-else class="qs-main qs-main-empty">
+          <div class="qs-empty-panel">
+            <span class="qs-empty-mark"><el-icon><Notebook /></el-icon></span>
+            <h3>从左侧选择一条常用语句</h3>
+            <p>展开分组后点击模板，这里会显示参数表单、{{ engine === 'redis' ? '命令' : 'SQL' }}预览与执行结果。</p>
+          </div>
         </section>
       </div>
     </div>
@@ -241,10 +252,11 @@ import { errorMessage } from '@/api/http'
 import * as store from '@/stores/app'
 import { copyText, formatDuration } from '@/utils/format'
 import {
-  QUICK_SQL_CATEGORIES, QUICK_SQL_TEMPLATES, REQUIRE_LABEL, findTemplate, initialValues, tokenizeSql,
-  modeAllows, optionsOf, randomPassword, validateFields,
-  type QuickSqlCategoryId, type QuickSqlField, type QuickSqlTemplate,
+  REQUIRE_LABEL, categoriesForEngine, findTemplate, initialValues, modeAllows, optionsOf, randomPassword,
+  templateEngine, templatesForEngine, tokenizeSql, validateFields,
+  type QuickSqlCategoryId, type QuickSqlEngine, type QuickSqlField, type QuickSqlTemplate,
 } from '@/utils/quickSql'
+import { isRedisWriteCommand, replyToText } from '@/utils/redis'
 import type { ExecResult } from '@/types'
 
 const ICONS: Record<string, Component> = {
@@ -258,6 +270,8 @@ interface RunResult {
   error?: string
   warnings: string[]
   items: ExecResult[]
+  /** Redis 命令回复的文本化结果 */
+  replyText?: string
   elapsedMs?: number
   at: string
 }
@@ -269,13 +283,14 @@ const visible = computed({
   },
 })
 
-// 面板跟随当前 SQL 标签页的数据源与库；没有 SQL 标签页时使用当前激活连接。
+// 面板跟随当前标签页的数据源与库；没有对应标签页时使用当前激活连接。
 const connId = computed(() => {
   const tab = store.activeTab.value
-  if (tab && tab.type === 'sql') return tab.connId
+  if (tab && (tab.type === 'sql' || tab.type === 'redis')) return tab.connId
   return store.state.activeConnId
 })
 const conn = computed(() => store.state.connections.find((c) => c.id === connId.value) || null)
+const engine = computed<QuickSqlEngine>(() => (store.connEngine(connId.value) === 'redis' ? 'redis' : 'mysql'))
 const execDb = computed(() => {
   const s = store.state
   const tab = store.activeTab.value
@@ -283,27 +298,30 @@ const execDb = computed(() => {
     if (tab.connId === s.activeConnId && s.activeDb) return s.activeDb
     return tab.db || s.quickSql.db || ''
   }
+  if (tab && tab.type === 'redis') return tab.db || s.quickSql.db || '0'
+  if (engine.value === 'redis') return s.activeDb || s.quickSql.db || '0'
   return s.activeDb || s.quickSql.db || ''
 })
 const connMode = computed(() => store.connMode(connId.value))
 
 const search = ref('')
-// 展开的分组：默认展开当前模板所在分组，其余收起，可分别点击分组标题切换
-const expandedGroups = ref<QuickSqlCategoryId[]>(['account'])
-const selectedId = ref('account-grant')
+// 手风琴分组：默认全部收起，同一时刻最多展开一个；展开的分组用组色容器标出归属
+const expandedGroup = ref<QuickSqlCategoryId | null>(null)
+const selectedId = ref('')
 const values = ref<Record<string, any>>({})
 const mainScrollEl = ref<HTMLElement | null>(null)
 const executing = ref(false)
 const result = ref<RunResult | null>(null)
 
-const tpl = computed<QuickSqlTemplate | null>(() => findTemplate(selectedId.value) || null)
+const tpl = computed<QuickSqlTemplate | null>(() => {
+  const t = selectedId.value ? findTemplate(selectedId.value) : undefined
+  return t && templateEngine(t) === engine.value ? t : null
+})
 const searching = computed(() => !!search.value.trim())
-const groups = computed(() =>
-  QUICK_SQL_CATEGORIES.map((c) => ({
-    cat: c,
-    items: QUICK_SQL_TEMPLATES.filter((t) => t.category === c.id),
-  })),
-)
+const groups = computed(() => {
+  const list = templatesForEngine(engine.value)
+  return categoriesForEngine(engine.value).map((cat) => ({ cat, items: list.filter((t) => t.category === cat.id) }))
+})
 // 非搜索时展示全部有模板的分组（可用折叠状态控制），搜索时只展示命中模板的分组并全部展开
 const displayedGroups = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -317,18 +335,13 @@ const displayedGroups = computed(() => {
 })
 const searchCount = computed(() => displayedGroups.value.reduce((n, g) => n + g.items.length, 0))
 function isGroupExpanded(id: QuickSqlCategoryId): boolean {
-  return expandedGroups.value.includes(id)
+  return expandedGroup.value === id
 }
 function groupOpen(id: QuickSqlCategoryId): boolean {
   return searching.value || isGroupExpanded(id)
 }
 function toggleGroup(id: QuickSqlCategoryId) {
-  expandedGroups.value = isGroupExpanded(id)
-    ? expandedGroups.value.filter((x) => x !== id)
-    : [...expandedGroups.value, id]
-}
-function expandGroup(id: QuickSqlCategoryId) {
-  if (!isGroupExpanded(id)) expandedGroups.value = [...expandedGroups.value, id]
+  expandedGroup.value = expandedGroup.value === id ? null : id
 }
 const visibleFields = computed<QuickSqlField[]>(() => tpl.value?.fields || [])
 const errors = computed<Record<string, string>>(() => (tpl.value ? validateFields(tpl.value, values.value) : {}))
@@ -349,24 +362,20 @@ const sql = computed(() => {
     return ''
   }
 })
-const sqlTokens = computed(() => tokenizeSql(sql.value))
-const stmtCount = computed(() => sql.value.split(';').map((s) => s.trim()).filter(Boolean).length)
+const sqlTokens = computed(() => (engine.value === 'redis' ? [{ cls: '', text: sql.value }] : tokenizeSql(sql.value)))
+const stmtCount = computed(() => {
+  if (engine.value === 'redis') return sql.value ? 1 : 0
+  return sql.value.split(';').map((s) => s.trim()).filter(Boolean).length
+})
 const allowed = computed(() => !!tpl.value && modeAllows(connMode.value, tpl.value.requires))
-const canRun = computed(
-  () =>
-    !!conn.value &&
-    store.connEngine(connId.value) === 'mysql' &&
-    !!tpl.value &&
-    !firstError.value &&
-    allowed.value &&
-    !!sql.value,
-)
+const canRun = computed(() => !!conn.value && !!tpl.value && !firstError.value && allowed.value && !!sql.value)
 const runTitle = computed(() => {
+  const t = tpl.value
   if (!conn.value) return '请先选择数据源'
-  if (store.connEngine(connId.value) !== 'mysql') return '该模板仅适用于 MySQL 数据源'
-  if (tpl.value && !allowed.value) return `当前权限模式不足，需要${REQUIRE_LABEL[tpl.value.requires]}`
+  if (!t) return '请选择模板'
+  if (!allowed.value) return `当前权限模式不足，需要${REQUIRE_LABEL[t.requires]}`
   if (firstError.value) return firstError.value
-  return tpl.value?.danger ? '确认后执行' : '直接执行'
+  return t.danger ? '确认后执行' : '直接执行'
 })
 
 function resetValues() {
@@ -376,9 +385,9 @@ function resetValues() {
 
 function select(id: string) {
   const t = findTemplate(id)
-  if (!t) return
+  if (!t || templateEngine(t) !== engine.value) return
   selectedId.value = id
-  expandGroup(t.category)
+  expandedGroup.value = t.category
   result.value = null
   resetValues()
   nextTick(() => mainScrollEl.value?.scrollTo({ top: 0 }))
@@ -392,20 +401,40 @@ function onClosed() {
   executing.value = false
   result.value = null
   search.value = ''
+  expandedGroup.value = null
 }
 
+// 打开面板：带模板预设时定位到该模板并展开所属分组；普通打开默认全部收起
 function openWithPreset(preset: string) {
-  const target = (preset && findTemplate(preset)) || tpl.value || findTemplate('account-grant')!
   search.value = ''
-  selectedId.value = target.id
-  expandedGroups.value = [target.category]
-  resetValues()
+  result.value = null
+  const target = preset ? findTemplate(preset) : undefined
+  if (target && templateEngine(target) === engine.value) {
+    selectedId.value = target.id
+    expandedGroup.value = target.category
+    resetValues()
+    return
+  }
+  selectedId.value = ''
+  expandedGroup.value = null
+  values.value = {}
 }
+
+watch(engine, () => {
+  search.value = ''
+  result.value = null
+  if (!tpl.value) {
+    selectedId.value = ''
+    values.value = {}
+  }
+  if (expandedGroup.value && !groups.value.some((g) => g.cat.id === expandedGroup.value)) {
+    expandedGroup.value = null
+  }
+})
 
 watch(
   () => store.state.quickSql.seq,
   () => {
-    result.value = null
     openWithPreset(store.state.quickSql.template)
   },
 )
@@ -413,20 +442,20 @@ if (store.state.quickSql.visible) openWithPreset(store.state.quickSql.template)
 
 async function copySql() {
   if (!sql.value) return
-  if (await copyText(sql.value)) ElMessage.success('SQL 已复制')
+  if (await copyText(sql.value)) ElMessage.success(engine.value === 'redis' ? '命令已复制' : 'SQL 已复制')
   else ElMessage.error('复制失败，请手动选择复制')
 }
 
 function insertToEditor() {
-  if (!sql.value) return
+  if (!sql.value || engine.value !== 'mysql') return
   store.openSqlWithText(connId.value, execDb.value, sql.value)
   store.closeQuickSql()
   ElMessage.success('已插入 SQL 编辑器，可继续修改后执行')
 }
 
 async function execute() {
-  if (!canRun.value || executing.value) return
-  const t = tpl.value!
+  if (!canRun.value || executing.value || !tpl.value) return
+  const t = tpl.value
   const text = sql.value
   if (t.danger) {
     try {
@@ -439,12 +468,38 @@ async function execute() {
       return
     }
   }
-  const qid = `q_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+  const qid = `${engine.value === 'redis' ? 'r' : 'q'}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
   const started = Date.now()
   const now = () => new Date().toLocaleTimeString('zh-CN', { hour12: false })
   executing.value = true
   result.value = null
   try {
+    if (engine.value === 'redis') {
+      const res = await api.redisExec({
+        queryId: qid,
+        connectionId: connId.value,
+        db: execDb.value,
+        command: text,
+        timeoutMs: 30000,
+      })
+      const errMsg = res.error?.message || (res.reply?.type === 'error' ? res.reply.text || '执行失败' : '')
+      result.value = {
+        ok: !errMsg,
+        error: errMsg || undefined,
+        warnings: [],
+        items: [],
+        replyText: res.reply && res.reply.type !== 'error' ? replyToText(res.reply) : undefined,
+        elapsedMs: res.elapsedMs,
+        at: now(),
+      }
+      if (errMsg) {
+        ElMessage.error(errMsg)
+      } else {
+        ElMessage.success(t.readonly ? '查询完成' : '执行成功')
+        if (isRedisWriteCommand(text.trim().split(/\s+/)[0])) store.bumpRedis()
+      }
+      return
+    }
     const res = await api.query({
       queryId: qid,
       connectionId: connId.value,
@@ -534,6 +589,18 @@ async function refreshSchema() {
   --c: #7c3aed;
   --c-soft: rgba(124, 58, 237, 0.13);
 }
+.ac-redis-browse {
+  --c: #0e7490;
+  --c-soft: rgba(14, 116, 144, 0.12);
+}
+.ac-redis-data {
+  --c: #b91c1c;
+  --c-soft: rgba(185, 28, 28, 0.11);
+}
+.ac-redis-admin {
+  --c: #4f46e5;
+  --c-soft: rgba(79, 70, 229, 0.12);
+}
 :global(html.dark) .qs-shell {
   --sq-k: #7aa7ff;
   --sq-i: #4cc9a0;
@@ -563,6 +630,18 @@ async function refreshSchema() {
 :global(html.dark) .qs-shell .ac-diagnose {
   --c: #b794ff;
   --c-soft: rgba(183, 148, 255, 0.16);
+}
+:global(html.dark) .qs-shell .ac-redis-browse {
+  --c: #4cc9e8;
+  --c-soft: rgba(76, 201, 232, 0.15);
+}
+:global(html.dark) .qs-shell .ac-redis-data {
+  --c: #f87171;
+  --c-soft: rgba(248, 113, 113, 0.15);
+}
+:global(html.dark) .qs-shell .ac-redis-admin {
+  --c: #a5b4fc;
+  --c-soft: rgba(165, 180, 252, 0.16);
 }
 
 /* ===== 头部 ===== */
@@ -645,7 +724,8 @@ async function refreshSchema() {
   gap: 3px;
 }
 .qs-group {
-  border-radius: 9px;
+  border-radius: 10px;
+  transition: background 0.15s, box-shadow 0.15s;
 }
 .qs-group-head {
   width: 100%;
@@ -678,6 +758,26 @@ async function refreshSchema() {
   color: var(--text);
   box-shadow: var(--shadow-sm);
 }
+/* 展开的分组用组色底 + 左侧色条包裹标题与卡片，明确归属关系 */
+.qs-group.expanded {
+  background: var(--c-soft);
+  box-shadow: inset 3px 0 0 var(--c);
+}
+.qs-group.expanded .qs-group-head,
+.qs-group.expanded .qs-group-head:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text);
+}
+.qs-group.expanded .qs-cat-ic {
+  background: var(--c);
+  color: #fff;
+}
+.qs-group.expanded .qs-cat-cnt {
+  color: var(--c);
+  background: var(--panel);
+}
 .qs-group-chev {
   flex: none;
   font-size: 12px;
@@ -695,7 +795,29 @@ async function refreshSchema() {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 5px 0 8px;
+  margin: 0 4px 0 9px;
+  padding: 4px 0 8px 8px;
+  border-left: 2px solid var(--c);
+}
+.qs-group-label {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.2px;
+  color: var(--c);
+  background: var(--panel);
+}
+.qs-group-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--c);
 }
 .qs-cat-ic {
   width: 24px;
@@ -838,6 +960,42 @@ async function refreshSchema() {
   display: flex;
   flex-direction: column;
   background: var(--panel);
+}
+.qs-main-empty {
+  align-items: center;
+  justify-content: center;
+}
+.qs-empty-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+  padding: 24px;
+  text-align: center;
+}
+.qs-empty-mark {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 4px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.qs-empty-panel h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+.qs-empty-panel p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
 }
 .qs-main-scroll {
   flex: 1;
@@ -1067,6 +1225,21 @@ async function refreshSchema() {
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.qs-res-reply {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
 }
 .qs-res-item {
   display: flex;

@@ -53,7 +53,7 @@
     </div>
 
     <div class="editor-wrap" :style="{ height: editorHeight + 'px' }">
-      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" @save="saveSqlFile" />
+      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" @smart-run="runSmart" @save="saveSqlFile" />
     </div>
     <div class="splitter" title="拖动调整编辑区高度" @mousedown.prevent="startResize"></div>
 
@@ -457,11 +457,22 @@ function selectResult(i: number) {
 async function run(selectionOnly: boolean) {
   if (executing.value) return
   const text = selectionOnly ? editorRef.value?.getSelection() || '' : sql.value
-  const trimmed = text.trim()
-  if (!trimmed) {
+  if (!text.trim()) {
     ElMessage.info(selectionOnly ? '请先在编辑器中选中要执行的 SQL' : '请输入 SQL')
     return
   }
+  await executeText(text)
+}
+
+// 智能执行由 Monaco 定位并高亮选中的完整 SQL 后传入，直接执行该段文本
+function runSmart(text: string) {
+  void executeText(text)
+}
+
+async function executeText(text: string) {
+  if (executing.value) return
+  const trimmed = text.trim()
+  if (!trimmed) return
   const qid = `q_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
   executing.value = true
   queryId.value = qid
@@ -502,6 +513,14 @@ async function run(selectionOnly: boolean) {
     queryId.value = ''
   }
 }
+
+watch(
+  () => store.state.smartRun.seq,
+  () => {
+    if (store.state.activeTabKey !== props.tab.key) return
+    editorRef.value?.smartExecute()
+  },
+)
 
 async function cancel() {
   if (!queryId.value) return

@@ -42,14 +42,14 @@
 │   ├── INDEX.md                  文档导航
 │   ├── mcp.md                    本地 MCP 服务：桥接方式、工具清单、安全边界与同步流程
 │   ├── seo.md                    SEO 与仓库元信息
-│   └── assets/                   Logo（SVG / PNG）与 OG 封面图
+│   └── assets/                   Logo（SVG / PNG）、OG 封面图与真实界面截图（screenshot-sql.png）
 ├── scripts/
 │   ├── build.sh                  前端构建 + 跨平台 Go 编译
 │   ├── build.ps1                 Windows 构建脚本
 │   ├── dev.sh                    后端 + Vite 开发环境
 │   └── e2e.py                    真实 MySQL / MariaDB 端到端回归脚本
 ├── backend/
-│   ├── main.go                   参数解析、随机令牌、监听、自动打开浏览器、优雅退出
+│   ├── main.go                   参数解析、随机令牌、端口策略（默认 54321 / 占用顺延 / 保存端口）、自动打开浏览器、优雅退出
 │   ├── go.mod / go.sum
 │   └── internal/
 │       ├── api/                  HTTP 层：安全中间件、路由、处理器、错误规范
@@ -97,27 +97,29 @@
         ├── stores/app.ts        全局状态：连接 / 分组 / 库 / 对象缓存 / 标签页 / 主题 / 对话框
         ├── components/          TopBar、Sidebar、TabBar、StatusBar、各标签页、对话框、DataGrid、MonacoEditor
         │   ├── BrandLogo.vue        品牌 Logo（内联 SVG，随主题/尺寸复用）
-        │   ├── QuickSqlDrawer.vue    常用语句模板面板（可折叠分组 / 搜索 / 参数表单 / SQL 预览 / 直接执行）
+        │   ├── QuickSqlDrawer.vue    常用语句面板（按引擎过滤 / 手风琴分组 / 搜索 / 参数表单 / 预览 / MySQL 与 Redis 直接执行）
+        │   ├── ShortcutDialog.vue    快捷键自定义对话框（录制组合键 / 冲突检测 / 恢复默认 / 保存生效）
         │   ├── RedisConsoleTab.vue   Redis 命令控制台（REPL）
         │   ├── RedisReplyView.vue    按命令与回复类型结构化渲染
         │   ├── RedisKeyBrowser.vue   键空间 SCAN 浏览与新建 / 删除键
         │   └── RedisKeyTab.vue       分类型键详情与编辑
         ├── utils/format.ts      单元格展示、所见即所得 TSV（toDisplayTSV）、剪贴板、时间与字节格式化等
-        ├── utils/quickSql.ts    内置 SQL 模板注册表、参数校验与 SQL 生成、词法着色
+        ├── utils/quickSql.ts    内置 SQL / Redis 命令模板注册表（按引擎过滤）、参数校验、生成与词法着色
+        ├── utils/shortcuts.ts   快捷键动作定义、偏好读写、组合键规范化 / 匹配 / 格式化
         ├── utils/redis.ts       Redis 类型标签、TTL 格式化、回复文本化
         └── styles/theme.css     浅 / 深主题 CSS 变量与通用样式
 ```
 
 ## 4. 启动与请求数据流
 
-1. `main.go` 解析参数（`-port` `-no-browser` `-data-dir`），打开数据目录下的 SQLite（首次自动建表、迁移旧 `config.json`），初始化密码存储（探测系统凭据库）。
-2. 生成 32 字节随机令牌（或使用开发环境的 `QUERYNEST_TOKEN`），在 `127.0.0.1` 上监听指定端口；端口被占用时回退随机端口。
+1. `main.go` 解析参数（`-port` `-no-browser` `-data-dir`），打开数据目录下的 SQLite（首次自动建表、迁移旧 `config.json`），初始化密码存储（探测系统凭据库）。首选端口解析顺序：命令行 `-port` > SQLite 中界面保存的「下次启动端口」（`settings` 表 `pref:querynest.listenPort`）> 默认 `54321`；保存值非法时记录日志并回落默认端口。
+2. 生成 32 字节随机令牌（或使用开发环境的 `QUERYNEST_TOKEN`），在 `127.0.0.1` 上监听首选端口；被占用时依次顺延尝试后续端口（`portScanWindow = 20`），全部不可用时回退系统随机端口，并打印首选 / 实际监听地址。
 3. 访问首页时，`serveIndex` 读取嵌入的 `index.html`，将 `__APP_TOKEN__` 替换为本次会话令牌后返回（`Cache-Control: no-store`）。
 4. 前端 `initApp()` 从 `<meta name="app-token">` 读取令牌；之后每次请求在 `X-App-Token` 头附带令牌，并发请求 `/api/meta`、`/api/settings`、`/api/connections`、`/api/groups`。
 5. `secure` 中间件依次校验：Host 白名单 → 令牌 → `Origin` 同源 → `Sec-Fetch-Site` → 写请求 `Content-Type` → 请求体大小（4MB）。通过后进入路由。
 6. 业务处理器按 `connectionId` 取连接配置与已保存密码，从连接池取 `*sql.DB`；对写操作做权限校验与参数校验，再访问数据库。
-7. SQL 工作台流程：`guard.Check(mode, sql)` 词法分析并逐条判定权限 → 在超时 context 中登记可取消的 `queryId` → 获取并发信号量 → 在**同一个** `*sql.Conn` 上执行 `USE db` 与全部语句（保证多语句会话一致）→ 结果或错误映射为统一结构返回 → 写入历史（最多 200 条）。常用语句面板复用该流程（模板在前端生成 SQL 后调用 `/api/query`）。
-8. Redis 流程：处理器按 `connectionId` 解析配置与密码 → `redisx.Check(mode, args)` 分级校验命令 → 从 Redis 连接池取连接（`AUTH` / `SELECT db` 后复用）→ 以 RESP 数组写入参数并读取回复（批量超过 256KB 截断、数组最多 5000 项、嵌套 32 层）→ 写入历史；键空间通过 `SCAN` 游标分页并 pipeline 回填 `TYPE` / `TTL`，键详情按类型读取前 500 项 / 256KB。
+7. SQL 工作台流程：`guard.Check(mode, sql)` 词法分析并逐条判定权限 → 在超时 context 中登记可取消的 `queryId` → 获取并发信号量 → 在**同一个** `*sql.Conn` 上执行 `USE db` 与全部语句（保证多语句会话一致）→ 结果或错误映射为统一结构返回 → 写入历史（最多 200 条）。常用语句面板的 MySQL 模板复用该流程（前端生成 SQL 后调用 `/api/query`）。
+8. Redis 流程：处理器按 `connectionId` 解析配置与密码 → `redisx.Check(mode, args)` 分级校验命令 → 从 Redis 连接池取连接（`AUTH` / `SELECT db` 后复用）→ 以 RESP 数组写入参数并读取回复（批量超过 256KB 截断、数组最多 5000 项、嵌套 32 层）→ 写入历史；键空间通过 `SCAN` 游标分页并 pipeline 回填 `TYPE` / `TTL`，键详情按类型读取前 500 项 / 256KB。常用语句面板的 Redis 模板按当前数据源引擎过滤后展示（3 个分组 20 个模板），前端生成命令文本并调用 `/api/redis/exec`，同样经过 `redisx.Check` 守卫。
 9. MCP 流程：主程序启动后把 `{ url, token, pid, version }` 写入数据目录 `runtime.json`（0600，退出时仅清理属于本进程的文件）；AI 客户端通过 `querynest mcp` 子命令（stdio 桥接）逐行转发 JSON-RPC 到 `POST /api/mcp`。服务端 `internal/mcp` 解析 `initialize` / `tools/list` / `tools/call`，工具调用按 `internal/mcp/catalog.go` 的声明映射为一次**进程内回环 HTTP 请求**（带 `X-App-Token`，走完整 `secure` 中间件与权限守卫），再原样返回 API JSON 或错误文本。路由表 `routeTable()` 与工具目录由单测强制覆盖，新增路由必须同步登记工具。
 10. 进程收到 SIGINT / SIGTERM 后 `http.Server.Shutdown`（5 秒超时）、关闭全部连接池（MySQL 与 Redis）、关闭 SQLite，打印退出提示。
 
@@ -132,7 +134,7 @@
 | `history` | id, connection_id, database_name, sql_text, success, elapsed_ms, executed_at | SQL 工作台执行历史，保留最近 200 条 |
 | `favorites` | id, connection_id, database_name, group_id, title, sql_text, created_at | 收藏的 SQL 查询，可归入 `query` 分组 |
 | `sql_files` | id, name, folder(默认 `''`，未分组), content, created_at, updated_at；唯一索引 (name COLLATE NOCASE) | SQL 文件库：SQL 工作台保存的查询文件（单文件 ≤1MB，名称忽略大小写唯一）；文件夹由文件上的 `folder` 字段分组（无文件的文件夹不保留），支持在标签上重命名与在文件库中移动 / 重命名 / 删除文件夹（删除仅移回未分组） |
-| `settings` | key, value | 应用设置（主题等）与内部标记（旧 JSON 是否已迁移） |
+| `settings` | key, value | 应用设置（`theme`、界面偏好 `pref:querynest.*`，含快捷键 `pref:querynest.shortcuts` 与下次启动端口 `pref:querynest.listenPort`）与内部标记（旧 JSON 是否已迁移）；启动端口由 `main.go` 在监听前读取 `pref:querynest.listenPort` |
 
 - 删除分组：事务内将组内 `connections.group_id` 与 `favorites.group_id` 置空后删除分组，成员数据保留并变为未分组。
 - 删除数据源：删除连接并将该数据源的收藏 `connection_id` 置空（收藏保留），同时删除凭据库中的 `conn:<id>` 密码。
@@ -176,7 +178,7 @@ Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `S
 
 | 风险 | 措施 |
 | --- | --- |
-| 远程访问 | 仅监听 `127.0.0.1`，随机端口；`-port` 由用户显式指定 |
+| 远程访问 | 仅监听 `127.0.0.1`；默认端口 `54321`，被占用时顺延（最多 20 个）后回退随机端口；`-port` 或界面保存的端口仅改变首选端口，仍只绑定本机回环地址 |
 | DNS Rebinding | Host 白名单只允许当前 `127.0.0.1:<port>`、`localhost:<port>`、`[::1]:<port>` |
 | CSRF | 令牌通过首页 `<meta>` 注入，API 要求 `X-App-Token`（`subtle.ConstantTimeCompare`）；`Origin` 必须等于 `http://<Host>`；`Sec-Fetch-Site` 仅允许 `same-origin` / `none`；写请求强制 `Content-Type: application/json`，跨站表单无法满足 |
 | 点击劫持 / XSS | CSP `default-src 'self'`、`frame-ancestors 'none'`、`X-Frame-Options: DENY`、`nosniff`；前端全部用 Vue 文本插值，不使用 `v-html`（SQL 预览的高亮同样以词法片段 + 文本插值渲染） |
@@ -192,5 +194,6 @@ Redis 使用 `redisx.Check(mode, args)` 分级守卫：读取命令（`GET` / `S
 - 本地存储：SQLite 单连接 + WAL + 互斥锁，单次写入为本地事务，避免每次操作读写整个 JSON 文件；历史表超过 200 条在同一事务内裁剪。
 - Redis：连接复用与逻辑库分组、哈希 / ZSet 等成对结果用 pipeline 批量回填，键空间 `SCAN` 分页而非 `KEYS *`，键详情按类型限制扫描字段数与数组长度，避免大 key 阻塞。
 - 前端：Monaco 与 Element Plus 按需加载；`DataGrid` 虚拟滚动（固定行高，仅渲染可视区域）；结果与表格数据用普通 `ref` 而非深层 `reactive`；标签页用 `KeepAlive` 保持编辑状态，切换标签不重复执行 SQL；结构信息按 `conn:db` 缓存，表数据通过 `tableRev` 版本号在结构变更后精确刷新；搜索输入防抖。
-- 前端界面偏好（`querynest.*`，主题除外）写入浏览器 localStorage 并同步到本机 SQLite `settings` 表（`pref:` 前缀，`GET /api/settings` 返回、`PUT /api/settings/prefs` 更新/删除；同一轮连续写入按微任务合并成一次批量请求），应用挂载前由服务端恢复，因此更换随机端口或重启后仍保留：侧栏高度、表格列宽、最近数据源与当前库、数据库显示范围（`querynest.dbView.<connId>`：all / pick / hidden）与数据库使用频次（`querynest.dbUsage.<connId>`，用于常用库置顶排序）；主题仍由 `PUT /api/settings` 单独持久化，localStorage 仅作挂载前缓存；显示范围始终与后端返回的可访问库取交集，无权限库在任意模式下都不会出现。
+- 前端界面偏好（`querynest.*`，主题除外）写入浏览器 localStorage 并同步到本机 SQLite `settings` 表（`pref:` 前缀，`GET /api/settings` 返回、`PUT /api/settings/prefs` 更新/删除；同一轮连续写入按微任务合并成一次批量请求），应用挂载前由服务端恢复，因此更换端口或重启后仍保留：侧栏高度、表格列宽、最近数据源与当前库、数据库显示范围（`querynest.dbView.<connId>`：all / pick / hidden）、数据库使用频次（`querynest.dbUsage.<connId>`，用于常用库置顶排序）、自定义快捷键（`querynest.shortcuts`，JSON）与下次启动端口（`querynest.listenPort`，同时被 `main.go` 读取）；主题仍由 `PUT /api/settings` 单独持久化，localStorage 仅作挂载前缓存；显示范围始终与后端返回的可访问库取交集，无权限库在任意模式下都不会出现。
+- 前端快捷键：`utils/shortcuts.ts` 维护动作定义与当前映射（`ref`），`App.vue` 在捕获阶段监听 `keydown` 并拦截匹配的组合键后分发动作；`ShortcutDialog.vue` 录制组合键并做冲突校验；智能执行经 `store.state.smartRun` 信号通知当前 SQL 标签页，由 `MonacoEditor.smartExecute()` 用轻量 SQL 扫描定位最近完整语句（跳过字符串 / 注释），首次设置选区与背景装饰高亮、再次按同一快捷键时把该文本通过 `smart-run` 事件交给 `SqlTab.executeText()` 执行；内容变更或选区移出时自动清除待执行状态。
 - 实测数据见 [security-performance.md](security-performance.md)。

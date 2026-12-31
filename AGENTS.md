@@ -68,17 +68,19 @@ python3 scripts/e2e.py
 │       ├── styles/theme.css            浅 / 深主题 CSS 变量与通用样式
 │       ├── utils/
 │       │   ├── format.ts               单元格展示、所见即所得 TSV、剪贴板、时间/字节格式化
-│       │   ├── quickSql.ts             常用 SQL 模板注册表、参数校验、SQL 生成、词法着色
+│       │   ├── quickSql.ts             常用 SQL / Redis 命令模板注册表（按引擎过滤）、参数校验、生成、词法着色
+│       │   ├── shortcuts.ts            全局快捷键动作定义、偏好读写、组合键规范化与匹配
 │       │   └── redis.ts                Redis 类型标签、TTL 格式化、回复文本化、写命令判断
 │       └── components/
 │           ├── 布局：TopBar / Sidebar / TabBar / StatusBar / WelcomeView / BrandLogo
 │           ├── MySQL：SqlTab（Monaco 工作台）/ DataTab + DataGrid（数据）/ StructureTab（结构）
 │           │         DatabaseInfoTab（库信息）/ 各类 Dialog / DdlPreviewDialog
-│           ├── 常用语句：QuickSqlDrawer（可折叠分组 + 搜索 + 参数表单 + SQL 预览 + 直接执行）
+│           ├── 常用语句：QuickSqlDrawer（按引擎过滤 + 默认全收 / 手风琴分组 + 搜索 + 参数表单 + 预览 + 直接执行）
+│           ├── 快捷键：ShortcutDialog（录制 / 冲突检测 / 恢复默认 / 保存生效，TopBar 右上角入口）
 │           └── Redis：RedisConsoleTab（REPL）/ RedisReplyView（回复渲染）
 │                     RedisKeyBrowser（侧栏键空间）/ RedisKeyTab（分类型键详情）
 └── backend/
-    ├── main.go                         参数解析、`mcp` stdio 子命令、随机令牌、监听、runtime.json、自动打开浏览器、优雅退出
+    ├── main.go                         参数解析、`mcp` stdio 子命令、随机令牌、端口策略（-port > 界面保存端口 > 默认 54321，占用顺延、回落随机）、runtime.json、自动打开浏览器、优雅退出
     └── internal/
         ├── api/                        HTTP 层：安全中间件、路由、处理器、统一错误
         │   ├── server.go               Server、secure 中间件（Host/Origin/Token/CSP）、JSON 与错误
@@ -157,7 +159,7 @@ python3 scripts/e2e.py
 5. 更新 `docs/api.md` 与 `docs/mcp.md` 工具清单（及权限矩阵如涉及）。
 
 ### 6.2 新增常用 SQL 模板
-- 只改 `frontend/src/utils/quickSql.ts`：在 `QUICK_SQL_TEMPLATES` 增加模板（分类、id、标题、描述、所需权限 `require`、字段定义、`build(values, ctx)`、是否 `dangerous`）。
+- 只改 `frontend/src/utils/quickSql.ts`：在 `QUICK_SQL_TEMPLATES` 增加模板（`engine` 缺省 `mysql`、分类、id、标题、描述、所需权限 `requires`、字段定义、`build(values, ctx)`、是否 `danger` / `readonly`）；Redis 模板需同时满足 `redisx` 守卫分级（只读 / 写入 / 管理），面板按当前数据源引擎用 `categoriesForEngine/templatesForEngine` 过滤。
 - 标识符用反引号 + 校验规则 `identRule`，字符串单引号/反斜杠转义；执行复用 `POST /api/query`，抽屉无需改。
 - 完成后用 Node 加载该模块自检全部模板默认值校验通过，并在真实 MySQL 执行新模板。
 

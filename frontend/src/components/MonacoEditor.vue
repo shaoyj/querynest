@@ -50,6 +50,86 @@ function matchTableNames(tables: SuggestTable[], input: string): SuggestTable[] 
   )
   return matched.slice(0, 10).map((x) => x.t)
 }
+
+// ---------- 智能执行：定位光标附近最近的一条以分号结尾的完整 SQL ----------
+
+interface SqlSpan {
+  start: number
+  end: number
+  text: string
+}
+
+// 按分号切分语句，跳过字符串、反引号标识符与注释，返回完整语句（含结尾分号）的字符区间。
+function completeStatements(sql: string): SqlSpan[] {
+  const spans: SqlSpan[] = []
+  let start = 0
+  let i = 0
+  let quote = ''
+  while (i < sql.length) {
+    const ch = sql[i]
+    if (quote) {
+      if (ch === '\\' && quote !== '`') {
+        i += 2
+        continue
+      }
+      if (ch === quote) {
+        if (quote === "'" && sql[i + 1] === "'") {
+          i += 2
+          continue
+        }
+        quote = ''
+      }
+      i++
+      continue
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      const nl = sql.indexOf('\n', i + 2)
+      i = nl < 0 ? sql.length : nl + 1
+      continue
+    }
+    if (ch === '#') {
+      const nl = sql.indexOf('\n', i + 1)
+      i = nl < 0 ? sql.length : nl + 1
+      continue
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      i = end < 0 ? sql.length : end + 2
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      i++
+      continue
+    }
+    if (ch === ';') {
+      const raw = sql.slice(start, i + 1)
+      const text = raw.trim()
+      if (text && text !== ';') {
+        const s = start + (raw.length - raw.trimStart().length)
+        spans.push({ start: s, end: s + text.length, text })
+      }
+      start = i + 1
+    }
+    i++
+  }
+  return spans
+}
+
+// 光标在完整语句内时取该条；否则取距离光标最近的完整语句（距离相同优先光标之前的语句）。
+function nearestCompleteStatement(sql: string, caret: number): SqlSpan | null {
+  let best: SqlSpan | null = null
+  let bestDist = Infinity
+  for (const s of completeStatements(sql)) {
+    if (caret >= s.start && caret <= s.end) return s
+    const dist = caret < s.start ? s.start - caret : caret - s.end
+    if (dist < bestDist) {
+      best = s
+      bestDist = dist
+    }
+  }
+  return best
+}
 </script>
 
 <template>
@@ -71,6 +151,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'run'): void
   (e: 'run-selection'): void
+  (e: 'smart-run', sql: string): void
   (e: 'save'): void
 }>()
 
@@ -82,6 +163,70 @@ const ready = ref(false)
 let monaco: Monaco | null = null
 let editor: Editor | null = null
 let disposed = false
+
+type EditorRange = { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
+let pendingDecorations: { clear(): void } | null = null
+let pendingRange: EditorRange | null = null
+let pendingText = ''
+let pendingVersion = -1
+let applyingSelection = false
+
+function sameRange(a: EditorRange, b: EditorRange): boolean {
+  return (
+    a.startLineNumber === b.startLineNumber &&
+    a.startColumn === b.startColumn &&
+    a.endLineNumber === b.endLineNumber &&
+    a.endColumn === b.endColumn
+  )
+}
+
+function clearPending() {
+  pendingDecorations?.clear()
+  pendingDecorations = null
+  pendingRange = null
+  pendingText = ''
+  pendingVersion = -1
+}
+
+// 第一次按下：选中并高亮光标处最近的一条完整 SQL；同一内容未变化时再按一次：执行该 SQL。
+function smartExecute() {
+  if (!editor) return
+  const model = editor.getModel()
+  if (!model) return
+  if (pendingRange && pendingVersion === model.getVersionId()) {
+    const sql = pendingText
+    clearPending()
+    emit('smart-run', sql)
+    return
+  }
+  clearPending()
+  const pos = editor.getPosition()
+  if (!pos) return
+  const found = nearestCompleteStatement(model.getValue(), model.getOffsetAt(pos))
+  if (!found) {
+    ElMessage.info('光标附近没有以分号结尾的完整 SQL')
+    return
+  }
+  const start = model.getPositionAt(found.start)
+  const end = model.getPositionAt(found.end)
+  const range: EditorRange = {
+    startLineNumber: start.lineNumber,
+    startColumn: start.column,
+    endLineNumber: end.lineNumber,
+    endColumn: end.column,
+  }
+  pendingRange = range
+  pendingText = found.text
+  pendingVersion = model.getVersionId()
+  applyingSelection = true
+  editor.setSelection(range)
+  applyingSelection = false
+  editor.revealRangeInCenterIfOutsideViewport(range)
+  editor.focus()
+  pendingDecorations = editor.createDecorationsCollection([
+    { range, options: { className: 'qn-pending-sql' } },
+  ])
+}
 
 const KEYWORDS = [
   'SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'UPDATE', 'DELETE FROM', 'CREATE TABLE', 'ALTER TABLE', 'DROP TABLE',
@@ -227,8 +372,14 @@ onMounted(async () => {
   if (model) modelSuggestCtx.set(model, { tables: () => props.tables || [] })
   editor.onDidChangeModelContent(() => {
     if (!editor) return
+    clearPending()
     const v = editor.getValue()
     if (v !== props.modelValue) emit('update:modelValue', v)
+  })
+  editor.onDidChangeCursorSelection(() => {
+    if (applyingSelection || !pendingRange || !editor) return
+    const sel = editor.getSelection()
+    if (!sel || !sameRange(sel, pendingRange)) clearPending()
   })
   editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => emit('run'))
   editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => emit('run-selection'))
@@ -255,6 +406,7 @@ watch(
 
 onBeforeUnmount(() => {
   disposed = true
+  clearPending()
   editor?.dispose()
   editor = null
 })
@@ -270,7 +422,7 @@ function focus() {
   editor?.focus()
 }
 
-defineExpose({ getSelection, focus })
+defineExpose({ getSelection, focus, smartExecute })
 </script>
 
 <style scoped>
@@ -307,5 +459,18 @@ defineExpose({ getSelection, focus })
   to {
     transform: rotate(360deg);
   }
+}
+</style>
+
+<style>
+/* 智能执行第一次按下时对「待执行 SQL」的背景高亮（装饰节点由 Monaco 动态创建，需全局样式） */
+.monaco-editor .qn-pending-sql {
+  background: rgba(47, 111, 235, 0.16);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(47, 111, 235, 0.26);
+}
+html.dark .monaco-editor .qn-pending-sql {
+  background: rgba(122, 167, 255, 0.22);
+  box-shadow: 0 0 0 1px rgba(122, 167, 255, 0.38);
 }
 </style>
