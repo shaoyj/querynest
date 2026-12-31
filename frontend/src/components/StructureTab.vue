@@ -174,7 +174,7 @@
             <span class="spacer"></span>
             <button class="btn sm" @click="copyDdl"><el-icon><DocumentCopy /></el-icon>复制</button>
           </div>
-          <pre class="ddl-view"><code>{{ structure.ddl }}</code></pre>
+          <pre class="ddl-view"><code><span v-for="(t, i) in ddlTokens" :key="i" :class="t.cls">{{ t.text }}</span></code></pre>
         </section>
       </div>
     </template>
@@ -208,6 +208,7 @@ import DataTab from './DataTab.vue'
 import FieldDialog from './FieldDialog.vue'
 import IndexDialog from './IndexDialog.vue'
 import { copyText } from '@/utils/format'
+import { tokenizeSql } from '@/utils/quickSql'
 import type { AlterOp, Column, ColumnDef, Index, IndexDef, Tab, TableStructure } from '@/types'
 
 const props = defineProps<{ tab: Tab }>()
@@ -223,6 +224,7 @@ const view = ref<View>('fields')
 const structure = ref<TableStructure | null>(null)
 const loading = ref(false)
 const error = ref('')
+const ddlTokens = computed(() => tokenizeSql(structure.value?.ddl || ''))
 
 const fieldDialog = reactive({ visible: false, editing: false, original: null as Column | null })
 const indexDialog = ref(false)
@@ -279,7 +281,7 @@ function applyRename(newName: string) {
   const t = store.state.tabs.find((x) => x.key === props.tab.key)
   if (t) {
     t.table = newName
-    t.title = `${newName} · 结构`
+    t.title = newName
   }
   // 旧表名的数据标签失效，关闭它们（不影响当前结构标签）
   store.state.tabs = store.state.tabs.filter((x) => !(x.type === 'data' && x.connId === connId.value && x.db === db.value && x.table === old))
@@ -714,6 +716,10 @@ onMounted(load)
   word-break: break-word;
 }
 .ddl-view {
+  --sq-k: #2f6feb;
+  --sq-i: #0e8a6a;
+  --sq-s: #b45309;
+  --sq-n: #7c3aed;
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -725,6 +731,30 @@ onMounted(load)
   background: var(--panel-2);
   color: var(--text);
   white-space: pre;
+  tab-size: 2;
+}
+.ddl-view .sq-k {
+  color: var(--sq-k);
+  font-weight: 600;
+}
+.ddl-view .sq-i {
+  color: var(--sq-i);
+}
+.ddl-view .sq-s {
+  color: var(--sq-s);
+}
+.ddl-view .sq-n {
+  color: var(--sq-n);
+}
+.ddl-view .sq-c {
+  color: var(--text-3);
+  font-style: italic;
+}
+html.dark .ddl-view {
+  --sq-k: #7aa7ff;
+  --sq-i: #4cc9a0;
+  --sq-s: #f0a63a;
+  --sq-n: #b794ff;
 }
 @media (max-width: 720px) {
   .meta-item.span2 {

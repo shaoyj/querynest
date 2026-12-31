@@ -1,7 +1,7 @@
 <template>
-  <aside class="sidebar">
+  <aside ref="sidebarEl" class="sidebar">
     <!-- 数据源 -->
-    <section class="pane conns-pane">
+    <section ref="connsEl" class="pane conns-pane" :class="{ sized: connsHeight !== null }" :style="connsHeight !== null ? { height: connsHeight + 'px' } : undefined">
       <div class="pane-head">
         <span class="pane-title">数据源</span>
         <span class="count">{{ store.state.connections.length }}</span>
@@ -65,6 +65,16 @@
         </div>
       </div>
     </section>
+
+    <!-- 数据源 / 数据库 分隔条：拖动调整高度，双击恢复默认 -->
+    <div
+      v-if="!isRedis"
+      class="pane-resizer"
+      :class="{ dragging }"
+      title="拖动调整数据源区域高度，双击恢复默认"
+      @mousedown.prevent="startResize"
+      @dblclick="resetConnsHeight"
+    ></div>
 
     <!-- Redis：键空间浏览器（独立于 MySQL 的库表树） -->
     <RedisKeyBrowser v-if="isRedis" />
@@ -212,12 +222,70 @@ import * as store from '@/stores/app'
 import RedisKeyBrowser from './RedisKeyBrowser.vue'
 import type { Connection, Database, Group, Table } from '@/types'
 
+const CONNS_H_KEY = 'querynest.sidebar.connsHeight'
+
 const filter = ref('')
 const expanded = ref<Set<string>>(new Set())
 const dbDialog = reactive({ visible: false, name: '', charset: 'utf8mb4', collation: '', saving: false })
 const collapsedGroups = ref<Set<string>>(new Set())
 const groupDialog = reactive({ visible: false, mode: 'create' as 'create' | 'rename', id: '', name: '', saving: false })
 const charsets = ['utf8mb4', 'utf8mb3', 'utf8', 'latin1', 'gbk', 'gb18030']
+
+const sidebarEl = ref<HTMLElement>()
+const connsEl = ref<HTMLElement>()
+const connsHeight = ref<number | null>(readConnsHeight())
+const dragging = ref(false)
+
+function readConnsHeight(): number | null {
+  try {
+    const v = Number(localStorage.getItem(CONNS_H_KEY))
+    return Number.isFinite(v) && v > 0 ? v : null
+  } catch {
+    return null
+  }
+}
+
+function startResize(e: MouseEvent) {
+  const side = sidebarEl.value
+  const pane = connsEl.value
+  if (!side || !pane) return
+  const total = side.getBoundingClientRect().height
+  const startY = e.clientY
+  const startH = pane.getBoundingClientRect().height
+  const minH = 96
+  const maxH = Math.max(minH, total - 130)
+  dragging.value = true
+  const onMove = (ev: MouseEvent) => {
+    connsHeight.value = Math.round(Math.min(maxH, Math.max(minH, startH + ev.clientY - startY)))
+  }
+  const onUp = () => {
+    dragging.value = false
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+    if (connsHeight.value !== null) {
+      try {
+        localStorage.setItem(CONNS_H_KEY, String(connsHeight.value))
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+  document.body.style.cursor = 'row-resize'
+  document.body.style.userSelect = 'none'
+}
+
+function resetConnsHeight() {
+  connsHeight.value = null
+  try {
+    localStorage.removeItem(CONNS_H_KEY)
+  } catch {
+    /* ignore */
+  }
+}
 
 const conn = computed(() => store.activeConn.value)
 const isRedis = computed(() => store.activeEngine.value === 'redis')
@@ -550,6 +618,35 @@ async function submitCreateDb() {
   flex: none;
   max-height: 42%;
   border-bottom: 1px solid var(--border);
+}
+.conns-pane.sized {
+  max-height: calc(100% - 130px);
+}
+.pane-resizer {
+  flex: none;
+  height: 5px;
+  margin: -3px 0;
+  cursor: row-resize;
+  position: relative;
+  z-index: 2;
+  background: transparent;
+}
+.pane-resizer::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.pane-resizer:hover::after,
+.pane-resizer.dragging::after {
+  top: 1px;
+  height: 3px;
+  background: var(--accent);
+  opacity: 0.55;
 }
 .dbs-pane {
   flex: 1;

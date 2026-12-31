@@ -320,12 +320,13 @@ function pushTab(tab: Omit<Tab, 'key'> & { key?: string }): Tab {
   return full
 }
 
+// 表统一打开为多标签视图（字段 / 索引 / 数据 / 建表 SQL），与 Sequel ACE 的表窗口一致。
 export function openDataTab(connId: string, db: string, table: string) {
-  return pushTab({ type: 'data', title: table, connId, db, table, key: `data:${connId}:${db}:${table}` })
+  return openStructureTab(connId, db, table)
 }
 
 export function openStructureTab(connId: string, db: string, table: string) {
-  return pushTab({ type: 'structure', title: `${table} · 结构`, connId, db, table, key: `structure:${connId}:${db}:${table}` })
+  return pushTab({ type: 'structure', title: table, connId, db, table, key: `structure:${connId}:${db}:${table}` })
 }
 
 export function openDatabaseTab(connId: string, db: string) {
