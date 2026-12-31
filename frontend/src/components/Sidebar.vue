@@ -569,15 +569,14 @@ function isActiveTable(db: string, table: string): boolean {
 }
 
 async function onDbClick(db: string) {
-  store.setActiveDb(db)
-  if (expanded.value.has(db)) {
-    expanded.value.delete(db)
-    expanded.value = new Set(expanded.value)
-  } else {
-    expanded.value.add(db)
-    expanded.value = new Set(expanded.value)
-    await store.loadObjects(db)
+  // 手风琴：同一数据源下只展开一个数据库；再次点击当前展开的库则收起
+  if (expanded.value.has(db) && store.state.activeDb === db) {
+    expanded.value = new Set()
+    return
   }
+  store.setActiveDb(db)
+  expanded.value = new Set([db])
+  await store.loadObjects(db)
 }
 
 watch(
@@ -597,11 +596,10 @@ watch(
   async ([cid, db]) => {
     if (db && cid && store.connEngine(cid) !== 'redis') {
       if (dbView.value.mode === 'all' && store.state.databases.some((d) => d.name === db && d.system)) sysExpanded.value = true
-      if (!expanded.value.has(db)) {
-        expanded.value.add(db)
-        expanded.value = new Set(expanded.value)
+      if (!(expanded.value.size === 1 && expanded.value.has(db))) {
+        expanded.value = new Set([db])
+        await store.loadObjects(db)
       }
-      await store.loadObjects(db)
     }
   },
   { immediate: true },
