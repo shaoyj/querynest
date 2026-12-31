@@ -2,7 +2,13 @@
   <aside ref="sidebarEl" class="sidebar">
     <!-- 数据源 -->
     <section ref="connsEl" class="pane conns-pane" :class="{ sized: connsHeight !== null }" :style="connsHeight !== null ? { height: connsHeight + 'px' } : undefined">
-      <div class="pane-head">
+      <div
+        class="pane-head"
+        :class="{ 'drop-target': !!dragConnId && dropZone === UNGROUPED }"
+        @dragover.prevent="onZoneOver($event, UNGROUPED)"
+        @dragleave="onZoneLeave($event, UNGROUPED)"
+        @drop.prevent="onZoneDrop"
+      >
         <span class="pane-title">数据源</span>
         <span class="count">{{ store.state.connections.length }}</span>
         <span class="spacer"></span>
@@ -13,8 +19,16 @@
           <el-icon><Plus /></el-icon>
         </button>
       </div>
-      <div class="conn-list">
-        <template v-for="sec in connSections" :key="sec.key">
+      <div class="conn-list" :class="{ dragging: !!dragConnId }">
+        <div
+          v-for="sec in connSections"
+          :key="sec.key"
+          class="conn-section"
+          :class="{ 'drop-target': !!dragConnId && dropZone === sectionZone(sec) }"
+          @dragover.prevent="onZoneOver($event, sectionZone(sec))"
+          @dragleave="onZoneLeave($event, sectionZone(sec))"
+          @drop.prevent="onSectionDrop(sec)"
+        >
           <div v-if="sec.group" class="group-head" @click="toggleGroup(sec.group.id)">
             <el-icon class="chev" :class="{ open: !collapsedGroups.has(sec.group.id) }"><ArrowRight /></el-icon>
             <span class="group-name ellipsis" :title="sec.group.name">{{ sec.group.name }}</span>
@@ -36,7 +50,10 @@
               v-for="c in sec.items"
               :key="c.id"
               class="conn-item"
-              :class="{ active: c.id === store.state.activeConnId, grouped: !!sec.group }"
+              :class="{ active: c.id === store.state.activeConnId, grouped: !!sec.group, 'drag-src': dragConnId === c.id }"
+              draggable="true"
+              @dragstart="onConnDragStart($event, c)"
+              @dragend="onConnDragEnd"
               @click="store.selectConnection(c.id)"
             >
               <span class="dot" :class="dotClass(c.id)"></span>
@@ -49,6 +66,20 @@
                 <div class="conn-sub ellipsis">{{ c.user ? c.user + '@' : '' }}{{ c.host }}:{{ c.port }}</div>
               </div>
               <div class="conn-actions" @click.stop>
+                <el-dropdown trigger="click" @command="(gid: string) => moveToGroup(c, gid)">
+                  <button class="icon-btn sm" title="移动到分组"><el-icon><FolderOpened /></el-icon></button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item :disabled="!c.groupId" command="">未分组</el-dropdown-item>
+                      <el-dropdown-item
+                        v-for="g in connGroups"
+                        :key="g.id"
+                        :disabled="c.groupId === g.id"
+                        :command="g.id"
+                      >{{ g.name }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
                 <button class="icon-btn sm" title="编辑数据源" @click="store.openConnDialog(c)">
                   <el-icon><Edit /></el-icon>
                 </button>
@@ -58,7 +89,7 @@
               </div>
             </div>
           </template>
-        </template>
+        </div>
         <div v-if="!store.state.connections.length" class="pane-empty">
           <p>还没有数据源</p>
           <button class="btn primary sm" @click="store.openConnDialog(null)">新建数据源</button>
@@ -214,7 +245,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import {
-  ArrowRight, Coin, Delete, Edit, FolderAdd, Grid, MoreFilled, Plus, Refresh, Search, Setting, View,
+  ArrowRight, Coin, Delete, Edit, FolderAdd, FolderOpened, Grid, MoreFilled, Plus, Refresh, Search, Setting, View,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
@@ -522,6 +553,79 @@ function toggleGroup(id: string) {
   collapsedGroups.value = next
 }
 
+// ---------- 数据源拖动 / 移动到分组 ----------
+const UNGROUPED = '__ungrouped__'
+const dragConnId = ref('')
+const dropZone = ref('')
+const connGroups = computed(() => store.groupsOf('connection'))
+
+function sectionZone(sec: ConnSection): string {
+  return sec.group ? sec.group.id : UNGROUPED
+}
+
+function onConnDragStart(e: DragEvent, c: Connection) {
+  dragConnId.value = c.id
+  dropZone.value = ''
+  // 拖拽时不要顺带选中卡片文字
+  window.getSelection()?.removeAllRanges()
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', c.id)
+  }
+}
+
+function onConnDragEnd() {
+  dragConnId.value = ''
+  dropZone.value = ''
+}
+
+function onZoneOver(e: DragEvent, zone: string) {
+  if (!dragConnId.value) return
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  if (dropZone.value !== zone) dropZone.value = zone
+}
+
+function onZoneLeave(e: DragEvent, zone: string) {
+  const el = e.currentTarget as HTMLElement | null
+  const to = e.relatedTarget as Node | null
+  if (el && to && el.contains(to)) return
+  if (dropZone.value === zone) dropZone.value = ''
+}
+
+function onSectionDrop(sec: ConnSection) {
+  void applyDragMove(sec.group ? sec.group.id : '')
+}
+
+function onZoneDrop() {
+  void applyDragMove('')
+}
+
+function applyDragMove(groupId: string) {
+  const id = dragConnId.value
+  dragConnId.value = ''
+  dropZone.value = ''
+  const c = store.state.connections.find((x) => x.id === id)
+  if (c) void moveToGroup(c, groupId)
+}
+
+async function moveToGroup(c: Connection, groupId: string) {
+  if ((c.groupId || '') === groupId) return
+  try {
+    await store.moveConnectionToGroup(c.id, groupId)
+    if (groupId) {
+      const next = new Set(collapsedGroups.value)
+      next.delete(groupId)
+      collapsedGroups.value = next
+      const g = connGroups.value.find((x) => x.id === groupId)
+      ElMessage.success(`已移动到分组「${g?.name || ''}」`)
+    } else {
+      ElMessage.success('已移出分组')
+    }
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
 function openGroupDialog(mode: 'create' | 'rename', g?: Group) {
   groupDialog.mode = mode
   groupDialog.id = g?.id || ''
@@ -679,6 +783,26 @@ async function submitCreateDb() {
   padding: 0 6px 8px;
   min-height: 0;
 }
+.conn-section {
+  border-radius: var(--radius);
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  transition: background 0.12s, outline-color 0.12s;
+}
+.conn-list.dragging .conn-section {
+  min-height: 32px;
+  outline: 1px dashed var(--border);
+}
+.conn-section.drop-target {
+  background: var(--accent-soft);
+  outline: 1px dashed var(--accent);
+}
+.pane-head.drop-target {
+  background: var(--accent-soft);
+  outline: 1px dashed var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius);
+}
 .group-head {
   display: flex;
   align-items: center;
@@ -722,6 +846,10 @@ async function submitCreateDb() {
   cursor: pointer;
   border: 1px solid transparent;
   position: relative;
+  user-select: none;
+}
+.conn-item.drag-src {
+  opacity: 0.4;
 }
 .conn-item:hover {
   background: var(--panel-3);
@@ -795,6 +923,10 @@ async function submitCreateDb() {
 .table-node:hover .tag,
 .db-node:hover .db-meta {
   display: none;
+}
+/* 拖动数据源时保持卡片完整高度，避免悬停收缩造成目标位置跳动 */
+.conn-list.dragging .conn-item:hover .conn-sub {
+  display: block;
 }
 .icon-btn.sm {
   width: 22px;

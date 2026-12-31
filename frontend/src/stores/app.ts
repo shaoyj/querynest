@@ -1,7 +1,7 @@
 import { computed, reactive } from 'vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
-import type { Connection, Database, Engine, Group, GroupKind, Table, Tab, TabType } from '@/types'
+import type { Connection, ConnectionInput, Database, Engine, Group, GroupKind, Table, Tab, TabType } from '@/types'
 
 export interface ConnStatus {
   state: 'idle' | 'ok' | 'error' | 'loading'
@@ -174,6 +174,29 @@ export function groupsOf(kind: GroupKind): Group[] {
 export async function loadGroups() {
   const res = await api.groups()
   state.groups = res.groups
+}
+
+// moveConnectionToGroup 把数据源改挂到指定分组（空字符串 = 未分组）；仅更新分组字段，密码保持不变。
+export async function moveConnectionToGroup(id: string, groupId: string): Promise<void> {
+  const c = state.connections.find((x) => x.id === id)
+  if (!c || (c.groupId || '') === groupId) return
+  const input: ConnectionInput = {
+    name: c.name,
+    type: engineOf(c),
+    host: c.host,
+    port: c.port,
+    user: c.user,
+    password: '',
+    clearPassword: false,
+    database: c.database || '',
+    charset: c.charset || '',
+    connectTimeout: c.connectTimeout,
+    accessMode: c.accessMode,
+    groupId,
+  }
+  const res = await api.updateConnection(id, input)
+  const idx = state.connections.findIndex((x) => x.id === id)
+  if (idx >= 0) state.connections[idx] = res.connection
 }
 
 // createGroup 创建分组；若同种类下已存在同名分组则直接复用（保存时输入新分组名不会重复创建）。
