@@ -14,7 +14,12 @@
   <img alt="Single binary" src="https://img.shields.io/badge/single%20binary-go%3Aembed-2f6feb.svg" />
 </p>
 
-官网：<https://shaoyj.github.io/querynest/> ｜ 下载：<https://github.com/shaoyj/querynest/releases>
+<p align="center">
+  <a href="https://shaoyj.github.io/querynest/"><img alt="官网" src="https://img.shields.io/badge/官网-在线浏览-2f6feb.svg" /></a>
+  <a href="https://github.com/shaoyj/querynest/releases"><img alt="下载" src="https://img.shields.io/badge/下载-Releases-16a34a.svg" /></a>
+</p>
+
+> **推荐先访问官网**：<https://shaoyj.github.io/querynest/> —— 在线了解功能、界面预览、快速开始与各平台下载入口（纯静态介绍页，无需安装或运行）。
 
 轻量级、本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）。单个可执行文件同时内置 Go 本地服务与 Vue 3 Web 界面，启动后自动打开浏览器，**无需安装 Node/Go、无需远程服务器或云端账号**，数据与配置全部保存在本机。
 
