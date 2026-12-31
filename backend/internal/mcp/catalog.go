@@ -559,38 +559,43 @@ func buildCatalog() []Tool {
 			Path:  "/api/export",
 		},
 
-		// ---------- 本地 SQL 文件 ----------
+		// ---------- SQL 文件库（本地 SQLite） ----------
 		{
 			Name:        "list_sql_files",
-			Description: "列出本机目录下的子目录与 .sql 文件（不传 dir 默认用户主目录）。",
-			Schema: Object(map[string]any{
-				"dir": Str("目录绝对路径（支持 ~ 开头；可空）"),
-			}),
-			Route: "GET /api/files",
-			Path:  "/api/files",
-			Query: []string{"dir"},
+			Description: "列出 SQL 文件库（保存在本地 SQLite 的查询文件）中的全部文件元信息，按更新时间倒序。",
+			Schema:      Object(map[string]any{}),
+			Route:       "GET /api/sql-files",
+			Path:        "/api/sql-files",
 		},
 		{
 			Name:        "save_sql_file",
-			Description: "把 SQL 文本保存为指定目录下的 .sql 文件（自动补扩展名；同名文件需 overwrite=true 才覆盖）。",
+			Description: "把 SQL 文本保存为 SQL 文件库中的新文件（同名忽略大小写不可重复；返回文件 id 与元信息）。",
 			Schema: Object(map[string]any{
-				"dir":       Str("保存目录绝对路径（支持 ~ 开头）"),
-				"name":      Str("文件名（不能含路径分隔符，缺失 .sql 自动补全）"),
-				"content":   Str("文件内容"),
-				"overwrite": Bool("同名文件是否覆盖（默认 false，已存在会报错）"),
-			}, "dir", "name", "content"),
-			Route: "POST /api/files/save",
-			Path:  "/api/files/save",
+				"name":    Str("文件名（不能含路径分隔符或控制字符，最长 120 个字符）"),
+				"content": Str("SQL 内容（最大 1MB）"),
+			}, "name", "content"),
+			Route: "POST /api/sql-files",
+			Path:  "/api/sql-files",
 		},
 		{
 			Name:        "read_sql_file",
-			Description: "读取本机 .sql 文件内容。",
+			Description: "读取 SQL 文件库中指定文件的完整内容。",
 			Schema: Object(map[string]any{
-				"path": Str("文件绝对路径（支持 ~ 开头）"),
-			}, "path"),
-			Route: "GET /api/files/read",
-			Path:  "/api/files/read",
-			Query: []string{"path"},
+				"fileId": Str("SQL 文件 ID"),
+			}, "fileId"),
+			Route: "GET /api/sql-files/{fileId}",
+			Path:  "/api/sql-files/{fileId}",
+		},
+		{
+			Name:        "update_sql_file",
+			Description: "更新 SQL 文件库中指定文件的内容和/或重命名（name、content 至少传一个）。",
+			Schema: Object(map[string]any{
+				"fileId":  Str("SQL 文件 ID"),
+				"name":    Str("新文件名（可选；不可与其他文件重名）"),
+				"content": Str("新的 SQL 内容（可选；最大 1MB）"),
+			}, "fileId"),
+			Route: "PUT /api/sql-files/{fileId}",
+			Path:  "/api/sql-files/{fileId}",
 		},
 
 		// ---------- Redis ----------

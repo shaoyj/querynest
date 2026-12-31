@@ -87,6 +87,23 @@ type Favorite struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
+// SQLFile 是保存在本地 SQLite 的 SQL 查询文件（SQL 文件库）。Content 只在读取详情时返回。
+type SQLFile struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Content   string    `json:"content,omitempty"`
+	Size      int       `json:"size"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+var (
+	// ErrSQLFileNameTaken 表示 SQL 文件库中已存在同名文件（忽略大小写）。
+	ErrSQLFileNameTaken = errors.New("已存在同名 SQL 文件")
+	// ErrSQLFileNotFound 表示指定 SQL 文件不存在。
+	ErrSQLFileNotFound = errors.New("SQL 文件不存在")
+)
+
 // Store 是并发安全的本机配置存储（SQLite）。
 type Store struct {
 	mu sync.Mutex
@@ -150,6 +167,14 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sql_files (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sql_files_name ON sql_files (name COLLATE NOCASE);
 `
 
 // migrateColumns 为旧版本数据库补齐新增列（CREATE TABLE IF NOT EXISTS 不会修改已存在的表）。
@@ -533,6 +558,109 @@ func (s *Store) DeleteFavorite(id string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM favorites WHERE id = ?`, id)
 	return err
+}
+
+// ---------- SQL 文件库 ----------
+
+// sqlFileTaken 在已持有 s.mu 时检查文件名是否已被其他记录占用（忽略大小写）。
+func (s *Store) sqlFileTaken(name, excludeID string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM sql_files WHERE name = ? COLLATE NOCASE AND id <> ?`, name, excludeID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SQLFiles 按更新时间倒序返回文件库中的全部 SQL 文件元信息（不含内容）。
+func (s *Store) SQLFiles() []SQLFile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id, name, length(content), created_at, updated_at FROM sql_files ORDER BY updated_at DESC, rowid DESC`)
+	if err != nil {
+		return []SQLFile{}
+	}
+	defer rows.Close()
+	out := make([]SQLFile, 0, 8)
+	for rows.Next() {
+		var f SQLFile
+		var created, updated string
+		if err := rows.Scan(&f.ID, &f.Name, &f.Size, &created, &updated); err != nil {
+			return []SQLFile{}
+		}
+		f.CreatedAt = parseTime(created)
+		f.UpdatedAt = parseTime(updated)
+		out = append(out, f)
+	}
+	if rows.Err() != nil {
+		return []SQLFile{}
+	}
+	return out
+}
+
+// SQLFile 读取指定 SQL 文件的完整内容（含 Content 与 Size）。
+func (s *Store) SQLFile(id string) (SQLFile, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var f SQLFile
+	var created, updated string
+	err := s.db.QueryRow(`SELECT id, name, content, created_at, updated_at FROM sql_files WHERE id = ?`, id).
+		Scan(&f.ID, &f.Name, &f.Content, &created, &updated)
+	if err != nil {
+		return SQLFile{}, false
+	}
+	f.Size = len(f.Content)
+	f.CreatedAt = parseTime(created)
+	f.UpdatedAt = parseTime(updated)
+	return f, true
+}
+
+// CreateSQLFile 新建 SQL 文件；文件名忽略大小写唯一，冲突返回 ErrSQLFileNameTaken。
+func (s *Store) CreateSQLFile(f *SQLFile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	taken, err := s.sqlFileTaken(f.Name, "")
+	if err != nil {
+		return err
+	}
+	if taken {
+		return ErrSQLFileNameTaken
+	}
+	_, err = s.db.Exec(`INSERT INTO sql_files (id, name, content, created_at, updated_at) VALUES (?,?,?,?,?)`,
+		f.ID, f.Name, f.Content, fmtTime(f.CreatedAt), fmtTime(f.UpdatedAt))
+	if err != nil && strings.Contains(strings.ToUpper(err.Error()), "UNIQUE") {
+		return ErrSQLFileNameTaken
+	}
+	return err
+}
+
+// UpdateSQLFile 更新 SQL 文件的名称与内容；文件不存在返回 ErrSQLFileNotFound，重名返回 ErrSQLFileNameTaken。
+func (s *Store) UpdateSQLFile(f SQLFile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	taken, err := s.sqlFileTaken(f.Name, f.ID)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return ErrSQLFileNameTaken
+	}
+	res, err := s.db.Exec(`UPDATE sql_files SET name = ?, content = ?, updated_at = ? WHERE id = ?`,
+		f.Name, f.Content, fmtTime(f.UpdatedAt), f.ID)
+	if err != nil {
+		if strings.Contains(strings.ToUpper(err.Error()), "UNIQUE") {
+			return ErrSQLFileNameTaken
+		}
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrSQLFileNotFound
+	}
+	return nil
 }
 
 // ---------- 设置 ----------

@@ -13,7 +13,7 @@ import (
 )
 
 func TestExportCSV(t *testing.T) {
-	h := newFilesTestHandler()
+	h := newTestHandler(t)
 	body := map[string]any{
 		"format":  "csv",
 		"columns": []string{"id", "名称", "备注"},
@@ -22,7 +22,7 @@ func TestExportCSV(t *testing.T) {
 			{2, "李\n四", map[string]any{"$binary": "0xAB", "$size": 1, "$truncated": true}},
 		},
 	}
-	rec := doFilesReq(t, h, "POST", "/api/export", body)
+	rec := doTestReq(t, h, "POST", "/api/export", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -44,7 +44,7 @@ func TestExportCSV(t *testing.T) {
 }
 
 func TestExportXLSXToPathAndDownload(t *testing.T) {
-	h := newFilesTestHandler()
+	h := newTestHandler(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "out")
 	body := map[string]any{
@@ -53,7 +53,7 @@ func TestExportXLSXToPathAndDownload(t *testing.T) {
 		"columns": []string{"id", "name", "bin"},
 		"rows":    [][]any{{1, "张三", map[string]any{"$binary": "0xAB", "$size": 1}}, {2, "李四", nil}},
 	}
-	rec := doFilesReq(t, h, "POST", "/api/export", body)
+	rec := doTestReq(t, h, "POST", "/api/export", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -100,7 +100,7 @@ func TestExportXLSXToPathAndDownload(t *testing.T) {
 	}
 
 	// 兼容 execute_sql 返回的列描述数组（{name,type}）
-	colsObj := doFilesReq(t, h, "POST", "/api/export", map[string]any{
+	colsObj := doTestReq(t, h, "POST", "/api/export", map[string]any{
 		"format":  "csv",
 		"columns": []any{map[string]any{"name": "id", "type": "INT"}, map[string]any{"name": "name", "type": "VARCHAR"}},
 		"rows":    [][]any{{1, "张三"}},
@@ -110,7 +110,7 @@ func TestExportXLSXToPathAndDownload(t *testing.T) {
 	}
 
 	// 不传 path 时直接返回文件下载
-	download := doFilesReq(t, h, "POST", "/api/export", map[string]any{
+	download := doTestReq(t, h, "POST", "/api/export", map[string]any{
 		"format": "xlsx", "columns": []string{"a"}, "rows": [][]any{{"x"}},
 	})
 	if download.Code != http.StatusOK {
@@ -125,7 +125,7 @@ func TestExportXLSXToPathAndDownload(t *testing.T) {
 }
 
 func TestExportValidation(t *testing.T) {
-	h := newFilesTestHandler()
+	h := newTestHandler(t)
 	cases := []struct {
 		name string
 		body map[string]any
@@ -138,7 +138,7 @@ func TestExportValidation(t *testing.T) {
 		{"wrong ext", map[string]any{"format": "csv", "path": filepath.Join(t.TempDir(), "a.xlsx"), "columns": []string{"a"}}, 400, "扩展名"},
 	}
 	for _, tc := range cases {
-		rec := doFilesReq(t, h, "POST", "/api/export", tc.body)
+		rec := doTestReq(t, h, "POST", "/api/export", tc.body)
 		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.msg) {
 			t.Errorf("%s: status=%d body=%s", tc.name, rec.Code, rec.Body.String())
 		}

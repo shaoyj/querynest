@@ -79,9 +79,10 @@ func (s *Server) routeTable() []apiRoute {
 		{"POST", "/api/export", s.handleExport, ""},
 
 		// 本地 SQL 文件：保存 / 打开 / 直接执行（仅 .sql 文件）
-		{"GET", "/api/files", s.handleListSQLFiles, ""},
-		{"POST", "/api/files/save", s.handleSaveSQLFile, ""},
-		{"GET", "/api/files/read", s.handleReadSQLFile, ""},
+		{"GET", "/api/sql-files", s.handleListSQLFiles, ""},
+		{"POST", "/api/sql-files", s.handleCreateSQLFile, ""},
+		{"GET", "/api/sql-files/{fileId}", s.handleGetSQLFile, ""},
+		{"PUT", "/api/sql-files/{fileId}", s.handleUpdateSQLFile, ""},
 
 		// Redis：命令执行与键浏览（与 SQL 工作台独立的查询接口）
 		{"POST", "/api/redis/exec", s.handleRedisExec, ""},

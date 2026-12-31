@@ -59,12 +59,12 @@ func TestEveryRouteCoveredByMCPTool(t *testing.T) {
 }
 
 func TestMCPProtocolOverHTTP(t *testing.T) {
-	srv := &Server{version: "test-ver", token: "test-token", addr: testFileServerAddr}
+	srv := &Server{version: "test-ver", token: "test-token", addr: testServerAddr}
 	h := srv.Handler()
 
 	call := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/mcp", strings.NewReader(body))
-		req.Host = testFileServerAddr
+		req.Host = testServerAddr
 		req.Header.Set("X-App-Token", "test-token")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -74,7 +74,7 @@ func TestMCPProtocolOverHTTP(t *testing.T) {
 
 	// 无令牌拒绝
 	req := httptest.NewRequest("POST", "/api/mcp", strings.NewReader(`{}`))
-	req.Host = testFileServerAddr
+	req.Host = testServerAddr
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
