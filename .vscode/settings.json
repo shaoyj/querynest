@@ -1,0 +1,12 @@
+{
+  "go.gopath": "/Users/jenny/go",
+  "go.formatTool": "goimports",
+  "go.useLanguageServer": true,
+  "go.toolsManagement.autoUpdate": true,
+  "code-runner.executorMap": {
+    "go": "cd $dir && go run ."
+  },
+  "code-runner.fileDirectoryAsCwd": true,
+  "code-runner.saveFileBeforeRun": true,
+  "code-runner.runInTerminal": true
+}

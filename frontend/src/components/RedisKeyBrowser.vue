@@ -398,11 +398,13 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 .key-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 5px 0 6px;
+  /* 固定预留右侧操作区，悬停不挤压键名 / TTL */
+  padding: 0 50px 0 6px;
   border-radius: 5px;
   cursor: pointer;
   font-size: 12.5px;
@@ -469,17 +471,23 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   line-height: 16px;
 }
+/* 操作按钮为绝对定位浮层：只切换透明度，不占布局、不隐藏 TTL，悬停不重排 */
 .key-actions {
-  display: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
   align-items: center;
   gap: 1px;
-  flex: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 2;
 }
-.key-item:hover .key-actions {
-  display: flex;
-}
-.key-item:hover .ttl {
-  display: none;
+.key-item:hover .key-actions,
+.key-item:focus-within .key-actions {
+  opacity: 1;
+  visibility: visible;
 }
 .icon-btn.sm {
   width: 22px;

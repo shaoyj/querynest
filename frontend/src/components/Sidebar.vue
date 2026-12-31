@@ -804,10 +804,11 @@ async function submitCreateDb() {
   border-radius: var(--radius);
 }
 .group-head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 6px 4px 6px;
+  padding: 6px 28px 4px 6px;
   cursor: pointer;
   user-select: none;
   color: var(--text-2);
@@ -817,6 +818,7 @@ async function submitCreateDb() {
 }
 .group-head:hover {
   background: var(--panel-3);
+  --node-bg: var(--panel-3);
 }
 .group-head .chev {
   font-size: 11px;
@@ -830,9 +832,6 @@ async function submitCreateDb() {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 160px;
-}
-.group-head:hover .node-actions {
-  display: flex;
 }
 .conn-item.grouped {
   padding-left: 20px;
@@ -853,9 +852,11 @@ async function submitCreateDb() {
 }
 .conn-item:hover {
   background: var(--panel-3);
+  --node-bg: var(--panel-3);
 }
 .conn-item.active {
   background: var(--panel);
+  --node-bg: var(--panel);
   border-color: var(--border);
   box-shadow: var(--shadow-sm);
 }
@@ -901,32 +902,62 @@ async function submitCreateDb() {
   flex: 0 1 auto;
 }
 .conn-sub {
+  box-sizing: border-box;
+  padding-right: 80px;
   font-size: 11.5px;
   color: var(--text-3);
   margin-top: 1px;
   font-family: var(--font-mono);
 }
+/* 操作按钮为绝对定位浮层：不参与布局，悬停只改变透明度，绝不挤压名称 / 标签或改变卡片高度 */
 .conn-actions,
 .node-actions {
-  display: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
   align-items: center;
   gap: 1px;
-  flex: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 2;
+}
+/* 数据源卡片：按钮固定在副标题行右侧，名称与标签行永远不被遮挡 */
+.conn-actions {
+  top: auto;
+  bottom: 4px;
+  transform: none;
+}
+.conn-actions::before,
+.node-actions::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: -1;
+  border-radius: var(--radius);
+  background: linear-gradient(to right, transparent, var(--node-bg, transparent) 10px);
+  pointer-events: none;
 }
 .conn-item:hover .conn-actions,
 .conn-item.active .conn-actions,
+.conn-item:focus-within .conn-actions,
+.group-head:hover .node-actions,
+.group-head:focus-within .node-actions,
 .db-node:hover .node-actions,
-.table-node:hover .node-actions {
-  display: flex;
+.db-node:focus-within .node-actions,
+.table-node:hover .node-actions,
+.table-node:focus-within .node-actions {
+  opacity: 1;
+  visibility: visible;
 }
-.conn-item:hover .conn-sub,
-.table-node:hover .tag,
-.db-node:hover .db-meta {
-  display: none;
-}
-/* 拖动数据源时保持卡片完整高度，避免悬停收缩造成目标位置跳动 */
-.conn-list.dragging .conn-item:hover .conn-sub {
-  display: block;
+/* 拖动数据源时不显示操作浮层，避免视觉干扰 */
+.conn-list.dragging .conn-actions {
+  opacity: 0;
+  visibility: hidden;
 }
 .icon-btn.sm {
   width: 22px;
@@ -1005,11 +1036,13 @@ async function submitCreateDb() {
 }
 .db-node,
 .table-node {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
   height: 28px;
-  padding: 0 6px 0 4px;
+  /* 预留右侧操作按钮区，悬停显示的浮层不覆盖名称 / 表计数 / 视图标签 */
+  padding: 0 52px 0 4px;
   border-radius: 5px;
   cursor: pointer;
   color: var(--text);
@@ -1018,6 +1051,7 @@ async function submitCreateDb() {
 .db-node:hover,
 .table-node:hover {
   background: var(--panel-3);
+  --node-bg: var(--panel-3);
 }
 .db-node.active {
   color: var(--accent);
@@ -1027,6 +1061,7 @@ async function submitCreateDb() {
 }
 .table-node.active {
   background: var(--accent-soft);
+  --node-bg: var(--accent-soft);
   color: var(--accent);
   font-weight: 550;
 }
