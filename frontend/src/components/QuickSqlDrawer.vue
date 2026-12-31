@@ -30,42 +30,51 @@
               <template #prefix><el-icon><Search /></el-icon></template>
             </el-input>
           </div>
-          <nav v-show="!search.trim()" class="qs-cats">
-            <button
-              v-for="c in QUICK_SQL_CATEGORIES"
-              :key="c.id"
-              class="qs-cat"
-              :class="['ac-' + c.id, { active: cat === c.id }]"
-              @click="pickCat(c.id)"
+          <div class="qs-groups">
+            <div v-if="searching" class="qs-list-label">搜索结果 · {{ searchCount }}</div>
+            <section
+              v-for="g in displayedGroups"
+              :key="g.cat.id"
+              class="qs-group"
+              :class="['ac-' + g.cat.id, { expanded: groupOpen(g.cat.id), current: tpl?.category === g.cat.id }]"
             >
-              <span class="qs-cat-ic"><el-icon><component :is="ICONS[c.icon]" /></el-icon></span>
-              <span class="qs-cat-txt">
-                <b>{{ c.title }}</b>
-                <small>{{ c.desc }}</small>
-              </span>
-              <span class="qs-cat-cnt">{{ countOf(c.id) }}</span>
-            </button>
-          </nav>
-          <div class="qs-list">
-            <div v-if="search.trim()" class="qs-list-label">搜索结果 · {{ filtered.length }}</div>
-            <button
-              v-for="t in filtered"
-              :key="t.id"
-              class="qs-card"
-              :class="['ac-' + t.category, { active: t.id === selectedId }]"
-              @click="select(t.id)"
-            >
-              <span class="qs-card-ic"><el-icon><component :is="ICONS[t.icon] || ICONS.Document" /></el-icon></span>
-              <span class="qs-card-txt">
-                <span class="qs-card-title">
-                  {{ t.title }}
-                  <span v-if="t.danger" class="qs-flag danger">高危</span>
-                  <span v-else-if="t.readonly" class="qs-flag">只读</span>
+              <component
+                :is="searching ? 'div' : 'button'"
+                class="qs-group-head"
+                :class="{ static: searching }"
+                :type="searching ? undefined : 'button'"
+                :aria-expanded="searching ? undefined : groupOpen(g.cat.id)"
+                @click="!searching && toggleGroup(g.cat.id)"
+              >
+                <span class="qs-cat-ic"><el-icon><component :is="ICONS[g.cat.icon]" /></el-icon></span>
+                <span class="qs-cat-txt">
+                  <b>{{ g.cat.title }}</b>
+                  <small>{{ g.cat.desc }}</small>
                 </span>
-                <span class="qs-card-desc">{{ t.desc }}</span>
-              </span>
-            </button>
-            <div v-if="!filtered.length" class="qs-empty-side">没有找到匹配「{{ search.trim() }}」的模板</div>
+                <span class="qs-cat-cnt">{{ g.items.length }}</span>
+                <el-icon class="qs-group-chev"><ArrowDown /></el-icon>
+              </component>
+              <div v-show="groupOpen(g.cat.id)" class="qs-group-body">
+                <button
+                  v-for="t in g.items"
+                  :key="t.id"
+                  class="qs-card"
+                  :class="{ active: t.id === selectedId }"
+                  @click="select(t.id)"
+                >
+                  <span class="qs-card-ic"><el-icon><component :is="ICONS[t.icon] || ICONS.Document" /></el-icon></span>
+                  <span class="qs-card-txt">
+                    <span class="qs-card-title">
+                      {{ t.title }}
+                      <span v-if="t.danger" class="qs-flag danger">高危</span>
+                      <span v-else-if="t.readonly" class="qs-flag">只读</span>
+                    </span>
+                    <span class="qs-card-desc">{{ t.desc }}</span>
+                  </span>
+                </button>
+              </div>
+            </section>
+            <div v-if="searching && !displayedGroups.length" class="qs-empty-side">没有找到匹配「{{ search.trim() }}」的模板</div>
           </div>
         </aside>
 
@@ -223,9 +232,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component } from 'vue'
 import {
-  Brush, CaretRight, CircleCheck, CircleClose, Close, Coin, Connection, CopyDocument, Delete, Document,
+  ArrowDown, Brush, CaretRight, CircleCheck, CircleClose, Close, Coin, Connection, CopyDocument, Delete, Document,
   DocumentAdd, Edit, EditPen, Files, FolderAdd, Grid, Histogram, Key, List, Lock, Monitor, Notebook,
-  Odometer, Plus, Refresh, Search, Setting, Unlock, User, UserFilled, View, Warning,
+  Odometer, Plus, Refresh, Search, Setting, Tools, Unlock, User, UserFilled, View, Warning,
 } from '@element-plus/icons-vue'
 import { api } from '@/api'
 import { errorMessage } from '@/api/http'
@@ -239,8 +248,9 @@ import {
 import type { ExecResult } from '@/types'
 
 const ICONS: Record<string, Component> = {
-  Brush, Connection, CopyDocument, Coin, Delete, Document, DocumentAdd, Edit, Files, FolderAdd, Grid,
-  Histogram, Key, List, Lock, Monitor, Odometer, Plus, Refresh, Search, Setting, Unlock, User, UserFilled, View,
+  Brush, Connection, CopyDocument, Coin, Delete, Document, DocumentAdd, Edit, EditPen, Files, FolderAdd, Grid,
+  Histogram, Key, List, Lock, Monitor, Odometer, Plus, Refresh, Search, Setting, Tools, Unlock, User, UserFilled,
+  View,
 }
 
 interface RunResult {
@@ -278,7 +288,8 @@ const execDb = computed(() => {
 const connMode = computed(() => store.connMode(connId.value))
 
 const search = ref('')
-const cat = ref<QuickSqlCategoryId>('account')
+// 展开的分组：默认展开当前模板所在分组，其余收起，可分别点击分组标题切换
+const expandedGroups = ref<QuickSqlCategoryId[]>(['account'])
 const selectedId = ref('account-grant')
 const values = ref<Record<string, any>>({})
 const mainScrollEl = ref<HTMLElement | null>(null)
@@ -286,15 +297,39 @@ const executing = ref(false)
 const result = ref<RunResult | null>(null)
 
 const tpl = computed<QuickSqlTemplate | null>(() => findTemplate(selectedId.value) || null)
-const filtered = computed<QuickSqlTemplate[]>(() => {
+const searching = computed(() => !!search.value.trim())
+const groups = computed(() =>
+  QUICK_SQL_CATEGORIES.map((c) => ({
+    cat: c,
+    items: QUICK_SQL_TEMPLATES.filter((t) => t.category === c.id),
+  })),
+)
+// 非搜索时展示全部有模板的分组（可用折叠状态控制），搜索时只展示命中模板的分组并全部展开
+const displayedGroups = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (q) {
-    return QUICK_SQL_TEMPLATES.filter((t) =>
-      `${t.title} ${t.desc} ${t.keywords || ''} ${t.id}`.toLowerCase().includes(q),
-    )
-  }
-  return QUICK_SQL_TEMPLATES.filter((t) => t.category === cat.value)
+  if (!q) return groups.value.filter((g) => g.items.length)
+  return groups.value
+    .map((g) => ({
+      cat: g.cat,
+      items: g.items.filter((t) => `${t.title} ${t.desc} ${t.keywords || ''} ${t.id}`.toLowerCase().includes(q)),
+    }))
+    .filter((g) => g.items.length)
 })
+const searchCount = computed(() => displayedGroups.value.reduce((n, g) => n + g.items.length, 0))
+function isGroupExpanded(id: QuickSqlCategoryId): boolean {
+  return expandedGroups.value.includes(id)
+}
+function groupOpen(id: QuickSqlCategoryId): boolean {
+  return searching.value || isGroupExpanded(id)
+}
+function toggleGroup(id: QuickSqlCategoryId) {
+  expandedGroups.value = isGroupExpanded(id)
+    ? expandedGroups.value.filter((x) => x !== id)
+    : [...expandedGroups.value, id]
+}
+function expandGroup(id: QuickSqlCategoryId) {
+  if (!isGroupExpanded(id)) expandedGroups.value = [...expandedGroups.value, id]
+}
 const visibleFields = computed<QuickSqlField[]>(() => tpl.value?.fields || [])
 const errors = computed<Record<string, string>>(() => (tpl.value ? validateFields(tpl.value, values.value) : {}))
 const firstError = computed(() => {
@@ -334,26 +369,16 @@ const runTitle = computed(() => {
   return tpl.value?.danger ? '确认后执行' : '直接执行'
 })
 
-function countOf(c: QuickSqlCategoryId): number {
-  return QUICK_SQL_TEMPLATES.filter((t) => t.category === c).length
-}
-
 function resetValues() {
   const t = tpl.value
   values.value = t ? { ...initialValues(t, { db: execDb.value }) } : {}
-}
-
-function pickCat(id: QuickSqlCategoryId) {
-  cat.value = id
-  const first = QUICK_SQL_TEMPLATES.find((t) => t.category === id)
-  if (first && first.id !== selectedId.value) select(first.id)
 }
 
 function select(id: string) {
   const t = findTemplate(id)
   if (!t) return
   selectedId.value = id
-  if (!search.value.trim()) cat.value = t.category
+  expandGroup(t.category)
   result.value = null
   resetValues()
   nextTick(() => mainScrollEl.value?.scrollTo({ top: 0 }))
@@ -372,8 +397,8 @@ function onClosed() {
 function openWithPreset(preset: string) {
   const target = (preset && findTemplate(preset)) || tpl.value || findTemplate('account-grant')!
   search.value = ''
-  cat.value = target.category
   selectedId.value = target.id
+  expandedGroups.value = [target.category]
   resetValues()
 }
 
@@ -497,6 +522,14 @@ async function refreshSchema() {
   --c: #b45309;
   --c-soft: rgba(180, 83, 9, 0.14);
 }
+.ac-dml {
+  --c: #0f766e;
+  --c-soft: rgba(15, 118, 110, 0.12);
+}
+.ac-ddl {
+  --c: #be123c;
+  --c-soft: rgba(190, 18, 60, 0.11);
+}
 .ac-diagnose {
   --c: #7c3aed;
   --c-soft: rgba(124, 58, 237, 0.13);
@@ -518,6 +551,14 @@ async function refreshSchema() {
 :global(html.dark) .qs-shell .ac-table {
   --c: #f0a63a;
   --c-soft: rgba(240, 166, 58, 0.16);
+}
+:global(html.dark) .qs-shell .ac-dml {
+  --c: #2dd4bf;
+  --c-soft: rgba(45, 212, 191, 0.15);
+}
+:global(html.dark) .qs-shell .ac-ddl {
+  --c: #fb7185;
+  --c-soft: rgba(251, 113, 133, 0.15);
 }
 :global(html.dark) .qs-shell .ac-diagnose {
   --c: #b794ff;
@@ -593,35 +634,68 @@ async function refreshSchema() {
 .qs-search {
   padding: 10px 10px 6px;
 }
-.qs-cats {
-  flex: none;
+.qs-groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 12px;
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 2px 8px 8px;
+  gap: 3px;
 }
-.qs-cat {
+.qs-group {
+  border-radius: 9px;
+}
+.qs-group-head {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
   text-align: left;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.qs-cat:hover {
+.qs-group-head:hover {
   background: var(--panel-3);
   color: var(--text);
 }
-.qs-cat.active {
+.qs-group-head.static {
+  cursor: default;
+}
+.qs-group-head.static:hover {
+  background: transparent;
+  color: var(--text-2);
+}
+.qs-group.current .qs-group-head {
   background: var(--panel);
   border-color: var(--border);
   color: var(--text);
   box-shadow: var(--shadow-sm);
+}
+.qs-group-chev {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+.qs-group.expanded .qs-group-chev {
+  transform: rotate(0deg);
+}
+.qs-group-head.static .qs-group-chev {
+  display: none;
+}
+.qs-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 5px 0 8px;
 }
 .qs-cat-ic {
   width: 24px;
@@ -664,19 +738,9 @@ async function refreshSchema() {
   color: var(--text-3);
   background: var(--panel-3);
 }
-.qs-cat.active .qs-cat-cnt {
+.qs-group.current .qs-cat-cnt {
   color: var(--c);
   background: var(--c-soft);
-}
-.qs-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px 8px 12px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 .qs-list-label {
   font-size: 10.5px;

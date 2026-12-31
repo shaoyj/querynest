@@ -1,7 +1,7 @@
 // 内置常用 SQL 模板注册表：每个模板声明参数表单、SQL 生成逻辑与所需权限。
 // 新增模板只需在这里追加一条定义，面板会自动渲染分类、表单与实时 SQL 预览。
 
-export type QuickSqlCategoryId = 'account' | 'database' | 'table' | 'diagnose'
+export type QuickSqlCategoryId = 'account' | 'database' | 'table' | 'dml' | 'ddl' | 'diagnose'
 export type QuickSqlRequire = 'read' | 'normal' | 'admin'
 export type QuickSqlFieldType = 'text' | 'password' | 'select' | 'multiselect' | 'textarea' | 'switch'
 export type QuickSqlValues = Record<string, string | string[] | boolean>
@@ -59,7 +59,9 @@ export interface QuickSqlCategory {
 export const QUICK_SQL_CATEGORIES: QuickSqlCategory[] = [
   { id: 'account', title: '账号与权限', desc: '建账号、授权、改密与回收权限', icon: 'Key' },
   { id: 'database', title: '数据库', desc: '新建、调整字符集与删除数据库', icon: 'Coin' },
-  { id: 'table', title: '表与结构', desc: '建表、加字段、加索引与清理表', icon: 'Grid' },
+  { id: 'table', title: '表与结构', desc: '新建表、复制结构与清理表', icon: 'Grid' },
+  { id: 'dml', title: 'DML 数据操作', desc: '查询、插入、更新与删除表数据', icon: 'EditPen' },
+  { id: 'ddl', title: 'DDL 结构变更', desc: '改字段、调属性、加删索引与表定义变更', icon: 'Tools' },
   { id: 'diagnose', title: '诊断与查询', desc: '表体积、连接进程与服务器状态', icon: 'Odometer' },
 ]
 
@@ -123,6 +125,54 @@ function pwdRule(value: string): string {
   if (value.length < 6) return '密码至少 6 位'
   if (value.length > 128) return '密码不能超过 128 个字符'
   return ''
+}
+
+function splitColumns(raw: string): string[] {
+  return raw.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+function columnListRule(label = '列名') {
+  return (value: string): string => {
+    const cols = splitColumns(value)
+    if (!cols.length) return `请填写至少一个${label}`
+    for (const c of cols) {
+      const msg = identRule(label)(c)
+      if (msg) return msg
+    }
+    return ''
+  }
+}
+
+/** 按逗号切分 SQL 值列表，引号内的逗号不切分（用于插入模板的值校验与整理） */
+function splitSqlList(input: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quote = ''
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (quote) {
+      cur += ch
+      if (ch === '\\' && i + 1 < input.length) cur += input[++i]
+      else if (ch === quote) {
+        if (input[i + 1] === quote) cur += input[++i]
+        else quote = ''
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      cur += ch
+      continue
+    }
+    if (ch === ',') {
+      out.push(cur.trim())
+      cur = ''
+      continue
+    }
+    cur += ch
+  }
+  if (cur.trim() || out.length) out.push(cur.trim())
+  return out
 }
 
 export function initialValues(tpl: QuickSqlTemplate, ctx: QuickSqlContext): QuickSqlValues {
@@ -635,93 +685,6 @@ export const QUICK_SQL_TEMPLATES: QuickSqlTemplate[] = [
     },
   },
   {
-    id: 'table-add-column',
-    category: 'table',
-    title: '新增字段',
-    desc: '给已有表添加一个字段，可指定插入位置',
-    icon: 'Plus',
-    requires: 'admin',
-    keywords: 'alter table add column 新增 字段 列',
-    fields: [
-      { ...tableField(), key: 'table' },
-      {
-        key: 'column',
-        label: '字段名',
-        placeholder: '例如 phone',
-        required: true,
-        default: 'new_column',
-        validate: identRule('字段名'),
-      },
-      {
-        key: 'definition',
-        label: '字段定义',
-        wide: true,
-        placeholder: "VARCHAR(255) NOT NULL DEFAULT ''",
-        required: true,
-        default: "VARCHAR(255) NOT NULL DEFAULT ''",
-      },
-      {
-        key: 'after',
-        label: '插入到字段之后',
-        placeholder: '留空则追加到末尾',
-        default: '',
-        validate: (v) => (v.trim() ? identRule('字段名')(v) : ''),
-      },
-    ],
-    build: (v) => {
-      const after = sv(v, 'after')
-      return `ALTER TABLE ${quoteIdent(sv(v, 'table'))} ADD COLUMN ${quoteIdent(sv(v, 'column'))} ${sv(v, 'definition')}${after ? ` AFTER ${quoteIdent(after)}` : ''};`
-    },
-  },
-  {
-    id: 'table-add-index',
-    category: 'table',
-    title: '添加索引',
-    desc: '在表的若干字段上创建普通索引或唯一索引',
-    icon: 'Connection',
-    requires: 'admin',
-    keywords: 'create index unique 索引',
-    fields: [
-      { ...tableField(), key: 'table' },
-      {
-        key: 'index',
-        label: '索引名',
-        placeholder: '例如 idx_user_id',
-        required: true,
-        default: 'idx_new_column',
-        validate: identRule('索引名'),
-      },
-      {
-        key: 'columns',
-        label: '字段列表（逗号分隔）',
-        wide: true,
-        placeholder: '例如 user_id, created_at',
-        required: true,
-        default: 'name',
-        validate: (v) => {
-          const cols = v.split(',').map((s) => s.trim()).filter(Boolean)
-          if (!cols.length) return '请输入至少一个字段名'
-          for (const c of cols) {
-            const msg = identRule('字段名')(c)
-            if (msg) return msg
-          }
-          return ''
-        },
-      },
-      { key: 'unique', label: '唯一索引（UNIQUE）', type: 'switch', default: false },
-    ],
-    build: (v) => {
-      const cols = sv(v, 'columns')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map(quoteIdent)
-        .join(', ')
-      const unique = v.unique === true ? 'UNIQUE ' : ''
-      return `CREATE ${unique}INDEX ${quoteIdent(sv(v, 'index'))} ON ${quoteIdent(sv(v, 'table'))} (${cols});`
-    },
-  },
-  {
     id: 'table-copy',
     category: 'table',
     title: '复制表结构',
@@ -777,6 +740,457 @@ export const QUICK_SQL_TEMPLATES: QuickSqlTemplate[] = [
     keywords: 'drop table 删除 表',
     fields: [{ ...tableField(), key: 'table' }],
     build: (v) => `DROP TABLE IF EXISTS ${quoteIdent(sv(v, 'table'))};`,
+  },
+
+  // ===== DML 数据操作 =====
+  {
+    id: 'dml-select',
+    category: 'dml',
+    title: '查询表数据',
+    desc: '按条件查询指定表的数据，可控制返回字段、排序与条数',
+    icon: 'Search',
+    requires: 'read',
+    readonly: true,
+    keywords: 'select 查询 数据 where order limit',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'columns',
+        label: '查询字段（逗号分隔，* 表示全部）',
+        wide: true,
+        required: true,
+        default: '*',
+        validate: (v) => {
+          const t = v.trim()
+          if (!t) return '请输入查询字段'
+          if (t === '*') return ''
+          for (const c of splitColumns(t)) {
+            if (c === '*') continue
+            const msg = identRule('字段名')(c)
+            if (msg) return msg
+          }
+          return ''
+        },
+      },
+      {
+        key: 'where',
+        label: '筛选条件（WHERE 之后的部分）',
+        wide: true,
+        placeholder: '例如 status = 1 AND amount > 100，留空查全部',
+        default: '',
+      },
+      {
+        key: 'order',
+        label: '排序（ORDER BY 之后的部分）',
+        placeholder: '例如 id DESC，留空不排序',
+        default: '',
+      },
+      {
+        key: 'limit',
+        label: '返回条数',
+        type: 'select',
+        default: '20',
+        options: [20, 50, 100, 500].map((n) => ({ label: `${n} 行`, value: String(n) })),
+      },
+    ],
+    build: (v) => {
+      const rawCols = sv(v, 'columns')
+      const cols = rawCols === '*' ? '*' : splitColumns(rawCols).map(quoteIdent).join(', ')
+      const where = sv(v, 'where')
+      const order = sv(v, 'order')
+      return [
+        `SELECT ${cols}`,
+        `FROM ${quoteIdent(sv(v, 'table'))}`,
+        where ? `WHERE ${where}` : '',
+        order ? `ORDER BY ${order}` : '',
+        `LIMIT ${parseInt(sv(v, 'limit'), 10) || 20};`,
+      ].filter(Boolean).join('\n')
+    },
+  },
+  {
+    id: 'dml-insert',
+    category: 'dml',
+    title: '插入一行数据',
+    desc: '向指定表插入一行，列名与值按顺序一一对应',
+    icon: 'DocumentAdd',
+    requires: 'normal',
+    keywords: 'insert into values 插入 新增 一条',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'columns',
+        label: '列名（逗号分隔）',
+        wide: true,
+        required: true,
+        default: 'name, status',
+        validate: columnListRule('列名'),
+      },
+      {
+        key: 'values',
+        label: '值（逗号分隔，与列名一一对应）',
+        wide: true,
+        required: true,
+        default: "'新记录', 1",
+        hint: '字符串用单引号包裹，数字不加引号，NULL 直接写 NULL；值里含逗号时放在引号内即可',
+        validate: (v, vals) => {
+          const cols = splitColumns(typeof vals.columns === 'string' ? vals.columns : '')
+          if (!cols.length) return ''
+          const items = splitSqlList(v)
+          if (items.length !== cols.length) return `值的数量（${items.length}）需与列名数量（${cols.length}）一致`
+          return ''
+        },
+      },
+    ],
+    build: (v) => {
+      const cols = splitColumns(sv(v, 'columns')).map(quoteIdent).join(', ')
+      const vals = splitSqlList(sv(v, 'values')).join(', ')
+      return `INSERT INTO ${quoteIdent(sv(v, 'table'))} (${cols}) VALUES (${vals});`
+    },
+  },
+  {
+    id: 'dml-insert-batch',
+    category: 'dml',
+    title: '批量插入多行',
+    desc: '一次插入多行数据，每行填写一组括号包裹的值',
+    icon: 'Files',
+    requires: 'normal',
+    keywords: 'insert batch values 批量 插入 多行',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'columns',
+        label: '列名（逗号分隔）',
+        wide: true,
+        required: true,
+        default: 'name, status',
+        validate: columnListRule('列名'),
+      },
+      {
+        key: 'rows',
+        label: '值列表（每行一组，格式 (值1, 值2)）',
+        type: 'textarea',
+        wide: true,
+        required: true,
+        default: "('示例一', 1),\n('示例二', 0)",
+        hint: '每行一组括号值，行尾逗号可省略；字符串用单引号包裹，NULL 直接写 NULL',
+        validate: (v) => {
+          const lines = v.split('\n').map((l) => l.trim().replace(/,$/, '')).filter(Boolean)
+          if (!lines.length) return '请至少填写一行值'
+          const bad = lines.findIndex((l) => !(l.startsWith('(') && l.endsWith(')')))
+          if (bad >= 0) return `第 ${bad + 1} 行需为 (值1, 值2) 的元组形式`
+          return ''
+        },
+      },
+    ],
+    build: (v) => {
+      const cols = splitColumns(sv(v, 'columns')).map(quoteIdent).join(', ')
+      const rows = sv(v, 'rows')
+        .split('\n')
+        .map((l) => l.trim().replace(/,$/, ''))
+        .filter(Boolean)
+      return `INSERT INTO ${quoteIdent(sv(v, 'table'))} (${cols}) VALUES\n  ${rows.join(',\n  ')};`
+    },
+  },
+  {
+    id: 'dml-update',
+    category: 'dml',
+    title: '更新表数据',
+    desc: '按条件修改若干字段的值，必须填写 WHERE 条件',
+    icon: 'Edit',
+    requires: 'normal',
+    keywords: 'update set where 更新 修改 数据',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'set',
+        label: '更新内容（SET 之后的部分）',
+        wide: true,
+        required: true,
+        default: "`name` = '新值'",
+        hint: '多个字段用逗号分隔，例如 `status` = 0, `updated_at` = NOW()',
+      },
+      {
+        key: 'where',
+        label: '更新条件（WHERE 之后的部分）',
+        wide: true,
+        required: true,
+        default: 'id = 1',
+        placeholder: '例如 id = 1 或 status = 0 AND created_at < ...',
+        hint: '条件必填，避免误更新整张表；建议先用「查询表数据」确认范围',
+      },
+    ],
+    build: (v) => `UPDATE ${quoteIdent(sv(v, 'table'))}\nSET ${sv(v, 'set')}\nWHERE ${sv(v, 'where')};`,
+  },
+  {
+    id: 'dml-delete',
+    category: 'dml',
+    title: '删除表数据',
+    desc: '按条件删除表中的行，必须填写 WHERE 条件',
+    icon: 'Delete',
+    requires: 'normal',
+    danger: true,
+    keywords: 'delete from where 删除 数据 行',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'where',
+        label: '删除条件（WHERE 之后的部分）',
+        wide: true,
+        required: true,
+        default: 'id = 1',
+        placeholder: '例如 id = 1',
+        hint: '条件必填，删除后不可恢复；建议先用「查询表数据」确认范围',
+      },
+    ],
+    build: (v) => `DELETE FROM ${quoteIdent(sv(v, 'table'))}\nWHERE ${sv(v, 'where')};`,
+  },
+
+  // ===== DDL 结构变更 =====
+  {
+    id: 'ddl-add-column',
+    category: 'ddl',
+    title: '新增字段',
+    desc: '给已有表增加一个字段，可指定插入位置',
+    icon: 'Plus',
+    requires: 'admin',
+    keywords: 'alter table add column 新增 添加 字段 列',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'column',
+        label: '字段名',
+        placeholder: '例如 phone',
+        required: true,
+        default: 'new_column',
+        validate: identRule('字段名'),
+      },
+      {
+        key: 'definition',
+        label: '字段定义',
+        wide: true,
+        placeholder: "VARCHAR(255) NOT NULL DEFAULT ''",
+        required: true,
+        default: "VARCHAR(255) NOT NULL DEFAULT ''",
+      },
+      {
+        key: 'after',
+        label: '插入到字段之后',
+        placeholder: '留空则追加到末尾',
+        default: '',
+        validate: (v) => (v.trim() ? identRule('字段名')(v) : ''),
+      },
+    ],
+    build: (v) => {
+      const after = sv(v, 'after')
+      return `ALTER TABLE ${quoteIdent(sv(v, 'table'))} ADD COLUMN ${quoteIdent(sv(v, 'column'))} ${sv(v, 'definition')}${after ? ` AFTER ${quoteIdent(after)}` : ''};`
+    },
+  },
+  {
+    id: 'ddl-modify-column',
+    category: 'ddl',
+    title: '调整字段属性',
+    desc: '修改字段的数据类型、是否可空、默认值或注释',
+    icon: 'Edit',
+    requires: 'admin',
+    keywords: 'alter table modify column 修改 调整 字段 属性 类型 默认值 注释',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'column',
+        label: '字段名',
+        placeholder: '例如 name',
+        required: true,
+        default: 'name',
+        validate: identRule('字段名'),
+      },
+      {
+        key: 'definition',
+        label: '新的字段定义（需写完整）',
+        wide: true,
+        required: true,
+        default: "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '名称'",
+        hint: 'MODIFY 会用新定义整体替换原定义，请写全类型、是否可空、默认值与注释',
+      },
+      {
+        key: 'after',
+        label: '移动到字段之后',
+        placeholder: '留空保持原位置',
+        default: '',
+        validate: (v) => (v.trim() ? identRule('字段名')(v) : ''),
+      },
+    ],
+    build: (v) => {
+      const after = sv(v, 'after')
+      return `ALTER TABLE ${quoteIdent(sv(v, 'table'))} MODIFY COLUMN ${quoteIdent(sv(v, 'column'))} ${sv(v, 'definition')}${after ? ` AFTER ${quoteIdent(after)}` : ''};`
+    },
+  },
+  {
+    id: 'ddl-change-column',
+    category: 'ddl',
+    title: '重命名字段',
+    desc: '修改字段名，并可同时调整字段定义',
+    icon: 'EditPen',
+    requires: 'admin',
+    keywords: 'alter table change column rename 重命名 字段 列',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'old',
+        label: '原字段名',
+        placeholder: '例如 old_column',
+        required: true,
+        default: 'old_column',
+        validate: identRule('原字段名'),
+      },
+      {
+        key: 'name',
+        label: '新字段名',
+        placeholder: '例如 new_column',
+        required: true,
+        default: 'new_column',
+        validate: (v, vals) => {
+          const msg = identRule('新字段名')(v)
+          if (msg) return msg
+          const old = typeof vals.old === 'string' ? vals.old.trim() : ''
+          return v.trim() === old ? '新字段名不能与原字段名相同' : ''
+        },
+      },
+      {
+        key: 'definition',
+        label: '字段定义（需写完整）',
+        wide: true,
+        required: true,
+        default: "VARCHAR(255) NOT NULL DEFAULT ''",
+        hint: 'CHANGE 需要完整定义，即使只改字段名也要写全类型与约束',
+      },
+    ],
+    build: (v) =>
+      `ALTER TABLE ${quoteIdent(sv(v, 'table'))} CHANGE COLUMN ${quoteIdent(sv(v, 'old'))} ${quoteIdent(sv(v, 'name'))} ${sv(v, 'definition')};`,
+  },
+  {
+    id: 'ddl-drop-column',
+    category: 'ddl',
+    title: '删除字段',
+    desc: '从表中删除一个字段及其数据，操作不可恢复',
+    icon: 'Delete',
+    requires: 'admin',
+    danger: true,
+    keywords: 'alter table drop column 删除 字段 列',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'column',
+        label: '字段名',
+        placeholder: '例如 old_column',
+        required: true,
+        default: 'old_column',
+        validate: identRule('字段名'),
+      },
+    ],
+    build: (v) => `ALTER TABLE ${quoteIdent(sv(v, 'table'))} DROP COLUMN ${quoteIdent(sv(v, 'column'))};`,
+  },
+  {
+    id: 'ddl-add-index',
+    category: 'ddl',
+    title: '添加索引',
+    desc: '在表的若干字段上创建普通索引或唯一索引',
+    icon: 'Connection',
+    requires: 'admin',
+    keywords: 'create index unique 索引',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'index',
+        label: '索引名',
+        placeholder: '例如 idx_user_id',
+        required: true,
+        default: 'idx_new_column',
+        validate: identRule('索引名'),
+      },
+      {
+        key: 'columns',
+        label: '字段列表（逗号分隔）',
+        wide: true,
+        placeholder: '例如 user_id, created_at',
+        required: true,
+        default: 'name',
+        validate: columnListRule('字段名'),
+      },
+      { key: 'unique', label: '唯一索引（UNIQUE）', type: 'switch', default: false },
+    ],
+    build: (v) => {
+      const cols = splitColumns(sv(v, 'columns')).map(quoteIdent).join(', ')
+      const unique = v.unique === true ? 'UNIQUE ' : ''
+      return `CREATE ${unique}INDEX ${quoteIdent(sv(v, 'index'))} ON ${quoteIdent(sv(v, 'table'))} (${cols});`
+    },
+  },
+  {
+    id: 'ddl-drop-index',
+    category: 'ddl',
+    title: '删除索引',
+    desc: '删除表上的一个普通索引或唯一索引',
+    icon: 'Delete',
+    requires: 'admin',
+    keywords: 'alter table drop index 删除 索引',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'index',
+        label: '索引名',
+        placeholder: '例如 idx_user_id',
+        required: true,
+        default: 'idx_new_column',
+        validate: identRule('索引名'),
+      },
+    ],
+    build: (v) => `ALTER TABLE ${quoteIdent(sv(v, 'table'))} DROP INDEX ${quoteIdent(sv(v, 'index'))};`,
+  },
+  {
+    id: 'ddl-rename-table',
+    category: 'ddl',
+    title: '重命名表',
+    desc: '修改表的名称，表数据与结构保持不变',
+    icon: 'EditPen',
+    requires: 'admin',
+    keywords: 'rename table 重命名 表',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'target',
+        label: '新表名',
+        placeholder: '例如 orders_new',
+        required: true,
+        default: 'orders_new',
+        validate: (v, vals) => {
+          const msg = identRule('新表名')(v)
+          if (msg) return msg
+          const src = typeof vals.table === 'string' ? vals.table.trim() : ''
+          return v.trim() === src ? '新表名不能与原表名相同' : ''
+        },
+      },
+    ],
+    build: (v) => `RENAME TABLE ${quoteIdent(sv(v, 'table'))} TO ${quoteIdent(sv(v, 'target'))};`,
+  },
+  {
+    id: 'ddl-table-comment',
+    category: 'ddl',
+    title: '修改表注释',
+    desc: '更新表的注释说明，留空可清空注释',
+    icon: 'Document',
+    requires: 'admin',
+    keywords: 'alter table comment 表注释 说明',
+    fields: [
+      { ...tableField(), key: 'table' },
+      {
+        key: 'comment',
+        label: '表注释',
+        wide: true,
+        default: '业务数据表',
+        placeholder: '留空则清空注释',
+        validate: (v) => (v.length > 2048 ? '注释不能超过 2048 个字符' : ''),
+      },
+    ],
+    build: (v) => `ALTER TABLE ${quoteIdent(sv(v, 'table'))} COMMENT=${quoteStr(sv(v, 'comment'))};`,
   },
 
   // ===== 诊断与查询 =====
@@ -913,7 +1327,7 @@ const SQL_KEYWORDS = new Set(
     'DECIMAL NUMERIC CHAR VARCHAR TEXT MEDIUMTEXT LONGTEXT TINYBLOB BLOB MEDIUMBLOB LONGBLOB JSON DATE DATETIME ' +
     'TIMESTAMP TIME YEAR BIT BOOLEAN BOOL GENERATED ALWAYS STORED VIRTUAL EXPRESSION USING BTREE HASH FOREIGN KEY ' +
     'REFERENCES CHECK CONSTRAINT WITH ROW_FORMAT DYNAMIC COMPACT REDUNDANT COMPRESSED STATS_PERSISTENT PARTITION ' +
-    'VALUES INTO INSERT REPLACE VIEW TRIGGER PROCEDURE FUNCTION'
+    'VALUES INTO INSERT REPLACE VIEW TRIGGER PROCEDURE FUNCTION AND OR ASC DESC MODIFY CHANGE RENAME TO'
   ).split(' '),
 )
 

@@ -74,7 +74,7 @@ python3 scripts/e2e.py
 │           ├── 布局：TopBar / Sidebar / TabBar / StatusBar / WelcomeView / BrandLogo
 │           ├── MySQL：SqlTab（Monaco 工作台）/ DataTab + DataGrid（数据）/ StructureTab（结构）
 │           │         DatabaseInfoTab（库信息）/ 各类 Dialog / DdlPreviewDialog
-│           ├── 常用语句：QuickSqlDrawer（分类 + 搜索 + 参数表单 + SQL 预览 + 直接执行）
+│           ├── 常用语句：QuickSqlDrawer（可折叠分组 + 搜索 + 参数表单 + SQL 预览 + 直接执行）
 │           └── Redis：RedisConsoleTab（REPL）/ RedisReplyView（回复渲染）
 │                     RedisKeyBrowser（侧栏键空间）/ RedisKeyTab（分类型键详情）
 └── backend/

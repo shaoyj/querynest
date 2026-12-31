@@ -96,7 +96,7 @@
         ├── stores/app.ts        全局状态：连接 / 分组 / 库 / 对象缓存 / 标签页 / 主题 / 对话框
         ├── components/          TopBar、Sidebar、TabBar、StatusBar、各标签页、对话框、DataGrid、MonacoEditor
         │   ├── BrandLogo.vue        品牌 Logo（内联 SVG，随主题/尺寸复用）
-        │   ├── QuickSqlDrawer.vue    常用语句模板面板（分类 / 搜索 / 参数表单 / SQL 预览 / 直接执行）
+        │   ├── QuickSqlDrawer.vue    常用语句模板面板（可折叠分组 / 搜索 / 参数表单 / SQL 预览 / 直接执行）
         │   ├── RedisConsoleTab.vue   Redis 命令控制台（REPL）
         │   ├── RedisReplyView.vue    按命令与回复类型结构化渲染
         │   ├── RedisKeyBrowser.vue   键空间 SCAN 浏览与新建 / 删除键
