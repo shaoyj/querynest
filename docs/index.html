@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QueryNest — 本地运行的开源数据库管理工具 | MySQL · MariaDB · Redis</title>
+  <meta name="description" content="QueryNest 是本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）：SQL 工作台、25 个常用语句模板、表数据与结构编辑、Redis 控制台与键空间浏览。单文件运行，无需安装 Node/Go，数据全部保存在本机，MIT 开源。" />
+  <meta name="keywords" content="QueryNest,querynest,数据库管理工具,开源 MySQL 客户端,MariaDB 客户端,Redis 可视化工具,Redis 客户端,SQL 工作台,常用 SQL 语句模板,单文件数据库工具,本地数据库工具,Web 数据库管理工具,database gui,mysql client,redis gui" />
+  <meta name="author" content="QueryNest Contributors" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#2f6feb" />
+  <link rel="canonical" href="https://shaoyj.github.io/querynest/" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="QueryNest" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:title" content="QueryNest — 本地运行的开源数据库管理工具" />
+  <meta property="og:description" content="MySQL / MariaDB / Redis 三合一，本地优先、单文件运行。SQL 工作台、常用语句模板、Redis 控制台与键空间浏览，MIT 开源。" />
+  <meta property="og:url" content="https://shaoyj.github.io/querynest/" />
+  <meta property="og:image" content="https://shaoyj.github.io/querynest/assets/og-cover.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="QueryNest 界面示意" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="QueryNest — 本地运行的开源数据库管理工具" />
+  <meta name="twitter:description" content="MySQL / MariaDB / Redis 三合一，本地优先、单文件运行，MIT 开源。" />
+  <meta name="twitter:image" content="https://shaoyj.github.io/querynest/assets/og-cover.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "QueryNest",
+    "alternateName": "querynest",
+    "description": "本地运行的开源数据库管理工具，支持 MySQL、MariaDB 与 Redis。",
+    "url": "https://shaoyj.github.io/querynest/",
+    "codeRepository": "https://github.com/shaoyj/querynest",
+    "downloadUrl": "https://github.com/shaoyj/querynest/releases",
+    "image": "https://shaoyj.github.io/querynest/assets/og-cover.png",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Windows, Linux",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" },
+    "author": { "@type": "Organization", "name": "QueryNest Contributors" }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #f5f8fd;
+      --surface: #ffffff;
+      --ink: #0b1220;
+      --ink-2: #26344d;
+      --muted: #5d6e88;
+      --line: #e2e9f4;
+      --blue: #2f6feb;
+      --blue-2: #1b45b8;
+      --blue-soft: #eaf1ff;
+      --redis: #d2352a;
+      --redis-soft: #fdeeec;
+      --amber: #f2b33d;
+      --green: #16a07a;
+      --shadow: 0 22px 60px -24px rgba(18, 42, 94, 0.28);
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--ink);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.65;
+    }
+    a { color: inherit; text-decoration: none; }
+    img, svg { display: block; }
+    .wrap { width: min(1160px, calc(100% - 48px)); margin: 0 auto; }
+
+    /* 导航 */
+    .nav {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(245, 248, 253, 0.82);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(226, 233, 244, 0.8);
+    }
+    .nav-inner { display: flex; align-items: center; gap: 28px; height: 64px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 17px; letter-spacing: -0.2px; }
+    .brand img { width: 28px; height: 28px; filter: drop-shadow(0 2px 6px rgba(47, 111, 235, 0.35)); }
+    .nav-links { display: flex; gap: 24px; margin-left: 8px; font-size: 14px; color: var(--ink-2); }
+    .nav-links a { padding: 6px 0; border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s; }
+    .nav-links a:hover { color: var(--blue); border-color: var(--blue); }
+    .nav-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+    .nav-gh {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13.5px; font-weight: 600; color: var(--ink-2);
+      padding: 7px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface);
+      transition: border-color 0.15s, color 0.15s, transform 0.15s;
+    }
+    .nav-gh:hover { border-color: #b9cdf7; color: var(--blue); transform: translateY(-1px); }
+
+    /* 按钮 */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 12px 20px; border-radius: 11px; font-size: 14.5px; font-weight: 650;
+      border: 1px solid transparent; transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      color: #fff; background: linear-gradient(135deg, #3b82f6 0%, #2f6feb 48%, #1b45b8 100%);
+      box-shadow: 0 10px 24px -10px rgba(47, 111, 235, 0.75);
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 14px 28px -10px rgba(47, 111, 235, 0.8); }
+    .btn-ghost { color: var(--ink); background: var(--surface); border-color: var(--line); }
+    .btn-ghost:hover { border-color: #b9cdf7; color: var(--blue); transform: translateY(-1px); }
+
+    /* Hero */
+    .hero { position: relative; overflow: hidden; padding: 72px 0 76px; }
+    .hero::before {
+      content: ""; position: absolute; inset: -20% -10% auto -10%; height: 680px; pointer-events: none;
+      background:
+        radial-gradient(520px 320px at 82% 22%, rgba(47, 111, 235, 0.16), transparent 70%),
+        radial-gradient(460px 320px at 8% 12%, rgba(255, 200, 87, 0.16), transparent 70%);
+    }
+    .hero-grid {
+      position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr);
+      gap: 56px; align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; color: var(--blue-2);
+      background: var(--blue-soft); border: 1px solid #d5e2ff; padding: 5px 11px; border-radius: 999px;
+    }
+    .eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 3px rgba(47, 111, 235, 0.16); }
+    h1 { margin: 22px 0 18px; font-size: clamp(36px, 4.7vw, 56px); line-height: 1.12; letter-spacing: -1.6px; font-weight: 780; }
+    .grad { background: linear-gradient(100deg, #2f6feb 0%, #1b45b8 55%, #14a3a0 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { margin: 0 0 30px; font-size: 16.5px; color: var(--muted); max-width: 540px; }
+    .lead b { color: var(--ink-2); font-weight: 650; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 30px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      font-size: 12.5px; color: var(--ink-2); background: rgba(255, 255, 255, 0.75);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
+    }
+    .chip strong { color: var(--blue-2); font-weight: 650; }
+
+    /* 应用示意窗口 */
+    .hero-visual { position: relative; min-width: 0; }
+    .app-window {
+      background: #fff; border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
+      box-shadow: var(--shadow); transform: perspective(1400px) rotateY(-4deg) rotateX(1.5deg);
+      transform-origin: center right;
+    }
+    .win-bar { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: #f2f5fa; border-bottom: 1px solid var(--line); }
+    .win-bar i { width: 10px; height: 10px; border-radius: 50%; background: #d5dced; display: block; }
+    .win-bar i:nth-child(1) { background: #ff6b5e; }
+    .win-bar i:nth-child(2) { background: #f7c548; }
+    .win-bar i:nth-child(3) { background: #34c38f; }
+    .win-title { margin-left: 8px; font-size: 11px; color: #8393ad; font-family: var(--mono); }
+    .app-top { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--ink-2); }
+    .app-top .tag { background: var(--blue-soft); color: var(--blue-2); border-radius: 6px; padding: 2px 7px; font-weight: 650; }
+    .app-top .tag.r { background: var(--redis-soft); color: var(--redis); }
+    .app-top .conn { color: #6d7d96; font-family: var(--mono); }
+    .app-body { display: grid; grid-template-columns: 110px minmax(0, 1fr); min-height: 330px; }
+    .app-side { border-right: 1px solid var(--line); padding: 10px 8px; background: #fbfcfe; font-size: 10.5px; color: #5d6e88; }
+    .side-head { font-weight: 650; color: #8393ad; text-transform: uppercase; letter-spacing: 0.05em; font-size: 9px; margin: 0 4px 6px; }
+    .side-item { padding: 4px 6px; border-radius: 5px; display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+    .side-item.on { background: var(--blue-soft); color: var(--blue-2); font-weight: 600; }
+    .side-item .ic { opacity: 0.6; }
+    .side-sub { padding-left: 14px; }
+    .app-main { min-width: 0; }
+    .tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); font-size: 10.5px; }
+    .tabs span { padding: 5px 10px; border-radius: 6px 6px 0 0; color: #66778f; }
+    .tabs span.on { background: #f5f8fd; color: var(--blue-2); font-weight: 650; border: 1px solid var(--line); border-bottom-color: #f5f8fd; margin-bottom: -1px; }
+    .editor { font-family: var(--mono); font-size: 10.5px; line-height: 1.75; padding: 12px 14px; background: #fff; }
+    .editor .ln { color: #b3bfd2; display: inline-block; width: 16px; user-select: none; }
+    .k { color: #2f6feb; font-weight: 600; }
+    .s { color: #b45309; }
+    .f { color: #7c3aed; }
+    .c { color: #94a3b8; }
+    .result { border-top: 1px solid var(--line); padding: 8px 12px 12px; }
+    .result-meta { display: flex; align-items: center; gap: 8px; font-size: 9.5px; color: #8393ad; margin-bottom: 6px; font-family: var(--mono); }
+    .result-meta .ok { color: var(--green); font-weight: 650; }
+    .grid { width: 100%; border-collapse: collapse; font-size: 10px; }
+    .grid th { text-align: left; color: #7a8aa3; font-weight: 600; padding: 4px 8px; background: #f7f9fc; border-bottom: 1px solid var(--line); }
+    .grid td { padding: 4px 8px; border-bottom: 1px solid #f0f3f8; color: #33425c; }
+    .grid .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #e8f8f1; color: #0f8a63; font-size: 9px; font-weight: 650; }
+    .grid .badge.off { background: #f1f4f9; color: #7a8aa3; }
+
+    .redis-float {
+      position: absolute; left: -34px; bottom: -42px; width: 300px;
+      background: #101827; color: #dbe6fb; border-radius: 14px; padding: 12px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 24px 50px -18px rgba(8, 15, 30, 0.6);
+      font-family: var(--mono); font-size: 10.5px; line-height: 1.7;
+      transform: rotate(-1.5deg);
+    }
+    .redis-float .rf-head { display: flex; align-items: center; gap: 7px; font-size: 10px; color: #8ea3c4; margin-bottom: 7px; }
+    .redis-float .rf-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff7a6e; box-shadow: 0 0 0 3px rgba(255, 122, 110, 0.16); }
+    .redis-float .prompt { color: #ff9d93; }
+    .redis-float .key { color: #7fb0ff; }
+    .redis-float .val { color: #ffd479; }
+    .redis-float .num { color: #6ee7b7; }
+
+    /* 数字条 */
+    .stats { padding: 8px 0 0; }
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: 0 10px 30px -22px rgba(18, 42, 94, 0.35); overflow: hidden;
+    }
+    .stat { padding: 22px 24px; border-right: 1px solid var(--line); }
+    .stat:last-child { border-right: 0; }
+    .stat b { display: block; font-size: 24px; letter-spacing: -0.5px; line-height: 1.2; margin-bottom: 4px; }
+    .stat span { font-size: 13px; color: var(--muted); }
+
+    /* 通用区块 */
+    section.block { padding: 84px 0 0; }
+    .sec-head { max-width: 680px; margin-bottom: 34px; }
+    .sec-kicker { font-size: 12.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--blue); text-transform: uppercase; margin: 0 0 10px; }
+    h2 { margin: 0 0 12px; font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.9px; line-height: 1.2; font-weight: 760; }
+    .sec-head p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+    /* 功能卡片 */
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 22px;
+      transition: transform 0.18s, box-shadow 0.18s, border-color 0.18s;
+    }
+    .card:hover { transform: translateY(-3px); border-color: #c9d9fb; box-shadow: 0 18px 40px -26px rgba(18, 42, 94, 0.45); }
+    .card.wide { grid-column: span 3; display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px; align-items: center; padding: 28px 30px; }
+    .ic-box {
+      width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--blue-soft); color: var(--blue); margin-bottom: 14px;
+    }
+    .ic-box.r { background: var(--redis-soft); color: var(--redis); }
+    .ic-box.g { background: #e7f8f1; color: #0f8a63; }
+    .ic-box.y { background: #fff5df; color: #b7791f; }
+    .ic-box svg { width: 20px; height: 20px; }
+    .card h3 { margin: 0 0 7px; font-size: 16px; font-weight: 700; letter-spacing: -0.2px; }
+    .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+    .card ul { margin: 10px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--muted); }
+    .card li { position: relative; padding-left: 16px; margin: 4px 0; }
+    .card li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--blue); opacity: 0.65; }
+    .card.r li::before { background: var(--redis); }
+    .code-mini {
+      background: #101827; color: #dbe6fb; border-radius: 12px; padding: 16px 18px;
+      font-family: var(--mono); font-size: 12px; line-height: 1.8; overflow: auto;
+    }
+    .code-mini .p { color: #ff9d93; }
+    .code-mini .muted { color: #7c8fae; }
+    .code-mini .blue { color: #7fb0ff; }
+    .code-mini .amber { color: #ffd479; }
+    .code-mini .green { color: #6ee7b7; }
+
+    /* 双引擎 */
+    .engines { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .engine {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .engine-head { display: flex; align-items: center; gap: 12px; }
+    .engine-logo {
+      width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
+      font-weight: 800; font-size: 15px; color: #fff;
+    }
+    .engine-logo.mysql { background: linear-gradient(135deg, #3b82f6, #1b45b8); }
+    .engine-logo.redis { background: linear-gradient(135deg, #f05a4e, #b7261c); }
+    .engine-head h3 { margin: 0; font-size: 17px; letter-spacing: -0.2px; }
+    .engine-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .engine-note { font-size: 13.5px; color: var(--muted); margin: 0; }
+    .engine .code-mini { margin-top: auto; }
+
+    /* 快速开始 */
+    .quick-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 28px; align-items: start; }
+    .steps { display: grid; gap: 14px; }
+    .step { display: flex; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+    .step-no { flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--blue-soft); color: var(--blue-2); font-weight: 750; font-size: 13px; display: grid; place-items: center; }
+    .step h4 { margin: 0 0 3px; font-size: 14.5px; }
+    .step p { margin: 0; font-size: 13px; color: var(--muted); }
+    .step code { font-family: var(--mono); font-size: 12px; background: #f1f5fb; padding: 1px 5px; border-radius: 4px; color: var(--ink-2); }
+    .term {
+      background: #0d1424; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 24px 60px -30px rgba(8, 15, 30, 0.65);
+    }
+    .term-bar { display: flex; align-items: center; gap: 8px; padding: 11px 14px; background: rgba(255, 255, 255, 0.04); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+    .term-bar i { width: 9px; height: 9px; border-radius: 50%; display: block; }
+    .term-bar i:nth-child(1) { background: #ff6b5e; }
+    .term-bar i:nth-child(2) { background: #f7c548; }
+    .term-bar i:nth-child(3) { background: #34c38f; }
+    .term-title { margin-left: 6px; font-size: 11px; color: #7f93b5; font-family: var(--mono); }
+    .copy-btn {
+      margin-left: auto; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.06);
+      color: #b9c9e6; font-size: 11px; border-radius: 7px; padding: 3px 9px; cursor: pointer; font-family: var(--sans);
+    }
+    .copy-btn:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
+    .term-body { padding: 18px 20px; font-family: var(--mono); font-size: 12.5px; line-height: 1.9; color: #dbe6fb; overflow-x: auto; }
+    .term-body .p { color: #6ea0ff; margin-right: 6px; user-select: none; }
+    .term-body .dim { color: #7f93b5; }
+    .term-body .ok { color: #6ee7b7; }
+    .term-body .warm { color: #ffb86b; }
+
+    /* 下载 */
+    .downloads { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+    .dl {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+      display: flex; flex-direction: column; gap: 4px; transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s;
+    }
+    .dl:hover { transform: translateY(-2px); border-color: #c9d9fb; box-shadow: 0 14px 30px -22px rgba(18, 42, 94, 0.4); }
+    .dl .os { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+    .dl .os span { color: var(--blue); font-size: 13px; }
+    .dl code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .dl small { font-size: 11px; color: #90a0b8; }
+    .dl-cta { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; color: var(--muted); font-size: 13px; }
+
+    /* AI 友好条 */
+    .ai-band {
+      margin-top: 84px; border-radius: 20px; padding: 34px 36px;
+      background: linear-gradient(120deg, #0d1a36 0%, #122a5c 60%, #0f3d54 100%);
+      color: #e8f0ff; display: grid; grid-template-columns: 1.2fr auto; gap: 24px; align-items: center;
+      box-shadow: 0 26px 60px -34px rgba(13, 26, 54, 0.7);
+    }
+    .ai-band h2 { color: #fff; font-size: clamp(22px, 2.6vw, 30px); margin-bottom: 8px; }
+    .ai-band p { margin: 0; color: #b7c8e6; font-size: 14.5px; max-width: 640px; }
+    .ai-band code { font-family: var(--mono); color: #9cc0ff; background: rgba(255, 255, 255, 0.08); padding: 1px 6px; border-radius: 5px; }
+    .ai-band .btn-ghost { background: rgba(255, 255, 255, 0.08); color: #fff; border-color: rgba(255, 255, 255, 0.18); }
+    .ai-band .btn-ghost:hover { border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+
+    /* 页脚 */
+    footer { margin-top: 72px; border-top: 1px solid var(--line); background: #fff; padding: 36px 0 46px; }
+    .foot-grid { display: flex; flex-wrap: wrap; gap: 28px; justify-content: space-between; align-items: flex-start; }
+    .foot-brand { max-width: 340px; }
+    .foot-brand .brand { margin-bottom: 10px; }
+    .foot-brand p { margin: 0; font-size: 13px; color: var(--muted); }
+    .foot-cols { display: flex; gap: 56px; flex-wrap: wrap; }
+    .foot-col h4 { margin: 0 0 10px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #8b9ab2; }
+    .foot-col a { display: block; font-size: 13.5px; color: var(--ink-2); margin: 5px 0; }
+    .foot-col a:hover { color: var(--blue); }
+    .foot-bottom { margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 12.5px; color: #8b9ab2; }
+
+    .reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.55s ease, transform 0.55s ease; }
+    .reveal.in { opacity: 1; transform: none; }
+
+    @media (max-width: 980px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 54px; }
+      .app-window { transform: none; }
+      .redis-float { left: 12px; bottom: -46px; }
+      .features { grid-template-columns: 1fr 1fr; }
+      .card.wide { grid-column: span 2; grid-template-columns: 1fr; }
+      .engines, .quick-grid { grid-template-columns: 1fr; }
+      .downloads { grid-template-columns: repeat(3, 1fr); }
+      .ai-band { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .wrap { width: calc(100% - 32px); }
+      .nav-links { display: none; }
+      .hero { padding: 48px 0 64px; }
+      .stats-grid { grid-template-columns: 1fr 1fr; }
+      .stat:nth-child(2) { border-right: 0; }
+      .stat:nth-child(1), .stat:nth-child(2) { border-bottom: 1px solid var(--line); }
+      .features { grid-template-columns: 1fr; }
+      .card.wide { grid-column: span 1; padding: 22px; }
+      .downloads { grid-template-columns: 1fr 1fr; }
+      .redis-float { position: static; width: auto; transform: none; margin-top: 18px; }
+      .app-body { grid-template-columns: 82px minmax(0, 1fr); }
+      .ai-band { padding: 26px 22px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .reveal { opacity: 1; transform: none; transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="./" aria-label="QueryNest 首页">
+        <img src="assets/logo.svg" alt="QueryNest Logo" width="28" height="28" />
+        QueryNest
+      </a>
+      <nav class="nav-links" aria-label="页面导航">
+        <a href="#features">功能</a>
+        <a href="#engines">双引擎</a>
+        <a href="#quickstart">快速开始</a>
+        <a href="#download">下载</a>
+        <a href="https://github.com/shaoyj/querynest/tree/main/docs" rel="noopener">文档</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-gh" href="https://github.com/shaoyj/querynest" rel="noopener" aria-label="GitHub 仓库">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow"><span class="dot"></span> 开源 · 本地优先 · 单文件运行</span>
+          <h1>数据库管理，<br /><span class="grad">一个 Nest 就够了。</span></h1>
+          <p class="lead">QueryNest 是本地运行的<strong>开源数据库管理工具</strong>，支持 <b>MySQL / MariaDB / Redis</b>。单个可执行文件内置 Go 服务与 Vue 3 界面，启动后自动打开浏览器，查询、结构与凭据全部留在本机。</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+              下载最新版本
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0 3.2-3.2M8 10 4.8 6.8M2.5 12.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/shaoyj/querynest" rel="noopener">查看源码</a>
+            <a class="btn btn-ghost" href="https://github.com/shaoyj/querynest/blob/main/docs/usage.md" rel="noopener">使用文档</a>
+          </div>
+          <div class="chips">
+            <span class="chip"><strong>单文件</strong> · 零部署</span>
+            <span class="chip"><strong>本地</strong> SQLite 存储</span>
+            <span class="chip"><strong>三级</strong>权限守卫</span>
+            <span class="chip"><strong>MIT</strong> 开源</span>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="app-window">
+            <div class="win-bar">
+              <i></i><i></i><i></i>
+              <span class="win-title">querynest — 127.0.0.1</span>
+            </div>
+            <div class="app-top">
+              <span class="tag">MySQL</span>
+              <span class="conn">shop@127.0.0.1:3306 / testdb</span>
+              <span style="margin-left:auto" class="tag r">正常</span>
+            </div>
+            <div class="app-body">
+              <aside class="app-side">
+                <div class="side-head">数据源</div>
+                <div class="side-item on"><span class="ic">●</span> 本地开发库</div>
+                <div class="side-head" style="margin-top:10px">testdb</div>
+                <div class="side-item side-sub"><span class="ic">▦</span> users</div>
+                <div class="side-item side-sub"><span class="ic">▦</span> orders</div>
+                <div class="side-item side-sub"><span class="ic">▦</span> products</div>
+                <div class="side-item side-sub"><span class="ic">◈</span> v_active_users</div>
+                <div style="margin-top:12px" class="side-item"><span class="ic">＋</span> 新建查询</div>
+              </aside>
+              <div class="app-main">
+                <div class="tabs">
+                  <span class="on">查询 1</span>
+                  <span>users</span>
+                  <span>Redis 控制台</span>
+                </div>
+                <div class="editor">
+                  <div><span class="ln">1</span><span class="k">SELECT</span> id, name, status</div>
+                  <div><span class="ln">2</span><span class="k">FROM</span> users <span class="k">WHERE</span> status = <span class="s">'active'</span></div>
+                  <div><span class="ln">3</span><span class="k">ORDER BY</span> id <span class="k">DESC LIMIT</span> 50;</div>
+                </div>
+                <div class="result">
+                  <div class="result-meta"><span class="ok">✓ 执行成功</span><span>12 ms</span><span>3 行</span></div>
+                  <table class="grid">
+                    <thead><tr><th>id</th><th>name</th><th>status</th></tr></thead>
+                    <tbody>
+                      <tr><td>1003</td><td>周明</td><td><span class="badge">active</span></td></tr>
+                      <tr><td>1002</td><td>Ada</td><td><span class="badge">active</span></td></tr>
+                      <tr><td>1001</td><td>李然</td><td><span class="badge off">pending</span></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="redis-float">
+            <div class="rf-head"><span class="rf-dot"></span>127.0.0.1:6379[0] · Redis 控制台</div>
+            <div><span class="prompt">&gt;</span> <span class="key">HSET</span> user:1 name <span class="val">"Ada"</span> plan <span class="val">"pro"</span></div>
+            <div><span class="prompt">&gt;</span> TTL session:9f2c</div>
+            <div class="num">(integer) 1799</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats wrap">
+      <div class="stats-grid">
+        <div class="stat"><b>2 类引擎</b><span>MySQL / MariaDB 与 Redis</span></div>
+        <div class="stat"><b>25 个模板</b><span>常用 SQL 一键执行</span></div>
+        <div class="stat"><b>3 级权限</b><span>只读 / 普通 / 管理</span></div>
+        <div class="stat"><b>0 云端依赖</b><span>单文件本地运行</span></div>
+      </div>
+    </section>
+
+    <section id="features" class="block wrap">
+      <div class="sec-head reveal">
+        <p class="sec-kicker">Features</p>
+        <h2>把日常数据库操作，做得更顺手</h2>
+        <p>从连接管理到 SQL 工作台、从 Redis 键空间到权限守卫，QueryNest 覆盖开发与运维最常用的场景，同时保持轻量与克制。</p>
+      </div>
+
+      <div class="features">
+        <article class="card reveal">
+          <div class="ic-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z"/><path d="M4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></svg></div>
+          <h3>MySQL / MariaDB 管理</h3>
+          <p>数据源分组与密码记忆、库表结构树、表数据分页筛选与行内增改删、结构变更 SQL 预览，操作前先看清楚再执行。</p>
+        </article>
+        <article class="card reveal">
+          <div class="ic-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6 3 12l5 6M16 6l5 6-5 6M13.5 4l-3 16"/></svg></div>
+          <h3>SQL 工作台</h3>
+          <p>Monaco 编辑器语法高亮与补全、多标签执行、执行选中与多语句、取消与超时、格式化、结果复制与 CSV 导出、历史与收藏分组。</p>
+        </article>
+        <article class="card reveal">
+          <div class="ic-box y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg></div>
+          <h3>常用语句模板</h3>
+          <p>新建账号并授权、建库、建表、加字段、加索引、诊断查询等 25 个模板，按分类与搜索选择，填参数即预览并直接执行。</p>
+        </article>
+        <article class="card reveal">
+          <div class="ic-box r"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="10" cy="18" r="2" fill="currentColor" stroke="none"/></svg></div>
+          <h3>Redis 控制台与键空间</h3>
+          <p>独立于 SQL 的 REPL 控制台：命令历史、快捷命令、按回复类型结构化展示；侧栏 SCAN 键空间浏览与分类型键详情编辑。</p>
+        </article>
+        <article class="card reveal">
+          <div class="ic-box g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 5 6v6c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <h3>服务端权限守卫</h3>
+          <p>每个数据源独立配置只读 / 普通 / 管理，Go 服务端按 SQL 词法与 Redis 命令分级强制校验，无法识别的语句保守拒绝。</p>
+        </article>
+        <article class="card reveal">
+          <div class="ic-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></div>
+          <h3>单文件 · 本地优先</h3>
+          <p>前端资源通过 <code>go:embed</code> 打进可执行文件，双击启动自动打开浏览器；配置保存在本机 SQLite，密码进系统凭据库。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="engines" class="block wrap">
+      <div class="sec-head reveal">
+        <p class="sec-kicker">Two Engines, Two Experiences</p>
+        <h2>不同数据源，不同的查询风格</h2>
+        <p>关系型数据库用 SQL 工作台，Redis 用命令控制台与键空间。不是把 Redis 塞进 SQL 输入框，而是为每种数据源设计独立的界面与交互。</p>
+      </div>
+      <div class="engines">
+        <article class="engine reveal">
+          <div class="engine-head">
+            <div class="engine-logo mysql">My</div>
+            <div>
+              <h3>MySQL / MariaDB</h3>
+              <p>SQL 工作台 · 表数据 · 表结构</p>
+            </div>
+          </div>
+          <p class="engine-note">Monaco 编辑器、结果表格、DDL 预览、数据筛选与编辑、SQL 收藏分组，以及面向账号权限、建库建表的常用语句模板。</p>
+          <div class="code-mini">
+            <div><span class="blue">CREATE USER</span> <span class="amber">'app'@'%'</span> <span class="blue">IDENTIFIED BY</span> <span class="amber">'••••••'</span>;</div>
+            <div><span class="blue">GRANT SELECT, INSERT, UPDATE</span> <span class="blue">ON</span> shop.* <span class="blue">TO</span> <span class="amber">'app'@'%'</span>;</div>
+            <div><span class="green">✓ 执行成功</span> <span class="muted">· 2 条语句 · 18 ms</span></div>
+          </div>
+        </article>
+        <article class="engine reveal">
+          <div class="engine-head">
+            <div class="engine-logo redis">R</div>
+            <div>
+              <h3>Redis</h3>
+              <p>命令控制台 · 键空间 · 分类型编辑</p>
+            </div>
+          </div>
+          <p class="engine-note">REPL 风格控制台支持 AUTH / ACL 与逻辑库切换，回复自动成表或分区展示；键空间按 SCAN 分页浏览，String / Hash / List / Set / ZSet 可视化编辑。</p>
+          <div class="code-mini">
+            <div><span class="p">&gt;</span> <span class="blue">HGETALL</span> user:1</div>
+            <div><span class="amber">name</span> <span class="green">"Ada"</span>   <span class="amber">plan</span> <span class="green">"pro"</span></div>
+            <div><span class="p">&gt;</span> <span class="blue">TTL</span> session:9f2c</div>
+            <div><span class="green">(integer)</span> 1799</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="quickstart" class="block wrap">
+      <div class="sec-head reveal">
+        <p class="sec-kicker">Quick Start</p>
+        <h2>下载即用，不用装环境</h2>
+        <p>可执行文件已内置后端与 Web 界面，支持 macOS、Windows、Linux 共五个平台。运行时只需要本机有浏览器。</p>
+      </div>
+      <div class="quick-grid">
+        <div class="steps">
+          <div class="step reveal">
+            <div class="step-no">1</div>
+            <div>
+              <h4>下载对应平台的可执行文件</h4>
+              <p>从 <a href="https://github.com/shaoyj/querynest/releases" rel="noopener" style="color:var(--blue);font-weight:600">Releases</a> 获取，或从源码构建 <code>./scripts/build.sh</code>。</p>
+            </div>
+          </div>
+          <div class="step reveal">
+            <div class="step-no">2</div>
+            <div>
+              <h4>运行并授权</h4>
+              <p>macOS / Linux 执行 <code>chmod +x querynest-*</code> 后直接运行；Windows 双击 <code>.exe</code>。</p>
+            </div>
+          </div>
+          <div class="step reveal">
+            <div class="step-no">3</div>
+            <div>
+              <h4>在浏览器里开始工作</h4>
+              <p>服务只监听本机地址并自动打开页面。添加 MySQL 或 Redis 数据源，选择权限模式即可开始查询。</p>
+            </div>
+          </div>
+        </div>
+        <div class="term reveal">
+          <div class="term-bar">
+            <i></i><i></i><i></i>
+            <span class="term-title">Terminal</span>
+            <button class="copy-btn" type="button" data-copy="#term-text">复制</button>
+          </div>
+          <div class="term-body" id="term-text">
+            <div><span class="p">$</span>chmod +x querynest-darwin-arm64</div>
+            <div><span class="p">$</span>./querynest-darwin-arm64</div>
+            <div class="dim">&nbsp;</div>
+            <div><span class="ok">QueryNest v0.1.0</span> 已启动</div>
+            <div>本地地址: http://127.0.0.1:51234/</div>
+            <div>配置目录: ~/Library/Application Support/querynest</div>
+            <div>密码存储: 系统凭据库</div>
+            <div class="warm">按 Ctrl+C 退出</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="block wrap">
+      <div class="sec-head reveal">
+        <p class="sec-kicker">Download</p>
+        <h2>选择你的平台</h2>
+        <p>每个平台均为单个可执行文件，无需 Node.js、Go 或数据库客户端库。</p>
+      </div>
+      <div class="downloads">
+        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+          <span class="os">macOS Apple Silicon <span>↓</span></span>
+          <code>querynest-darwin-arm64</code>
+          <small>M1 / M2 / M3 / M4</small>
+        </a>
+        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+          <span class="os">macOS Intel <span>↓</span></span>
+          <code>querynest-darwin-amd64</code>
+          <small>x86_64</small>
+        </a>
+        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+          <span class="os">Windows x64 <span>↓</span></span>
+          <code>querynest-windows-amd64.exe</code>
+          <small>Windows 10 / 11</small>
+        </a>
+        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+          <span class="os">Linux x64 <span>↓</span></span>
+          <code>querynest-linux-amd64</code>
+          <small>glibc / musl 通用</small>
+        </a>
+        <a class="dl reveal" href="https://github.com/shaoyj/querynest/releases" rel="noopener">
+          <span class="os">Linux arm64 <span>↓</span></span>
+          <code>querynest-linux-arm64</code>
+          <small>ARM64 服务器</small>
+        </a>
+      </div>
+      <div class="dl-cta reveal">
+        <a class="btn btn-primary" href="https://github.com/shaoyj/querynest/releases" rel="noopener">前往 Releases 下载</a>
+        <span>当前版本 0.1.0 · MIT 许可 · 可自由使用、修改与分发</span>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <div class="ai-band reveal">
+        <div>
+          <h2>开源，也为 AI 协作而准备</h2>
+          <p>想加功能或改界面？直接拉取源码交给 AI 工具。项目内置 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>llms.txt</code> 与 Cursor / Copilot 规则，说明目录地图、数据流、硬约束与修改配方，让 AI 快速理解项目并安全改动。</p>
+        </div>
+        <a class="btn btn-ghost" href="https://github.com/shaoyj/querynest/blob/main/AGENTS.md" rel="noopener">查看 AGENTS.md</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-grid">
+        <div class="foot-brand">
+          <a class="brand" href="./">
+            <img src="assets/logo.svg" alt="QueryNest Logo" width="28" height="28" />
+            QueryNest
+          </a>
+          <p>本地运行的开源数据库管理工具，支持 MySQL / MariaDB / Redis。单文件交付，为你本机的数据而设计。</p>
+        </div>
+        <div class="foot-cols">
+          <div class="foot-col">
+            <h4>项目</h4>
+            <a href="https://github.com/shaoyj/querynest" rel="noopener">GitHub 仓库</a>
+            <a href="https://github.com/shaoyj/querynest/releases" rel="noopener">下载 Releases</a>
+            <a href="https://github.com/shaoyj/querynest/blob/main/LICENSE" rel="noopener">MIT 许可证</a>
+          </div>
+          <div class="foot-col">
+            <h4>文档</h4>
+            <a href="https://github.com/shaoyj/querynest/blob/main/README.md" rel="noopener">项目介绍</a>
+            <a href="https://github.com/shaoyj/querynest/blob/main/docs/usage.md" rel="noopener">使用教程</a>
+            <a href="https://github.com/shaoyj/querynest/blob/main/docs/api.md" rel="noopener">API 与权限</a>
+            <a href="https://github.com/shaoyj/querynest/blob/main/docs/architecture.md" rel="noopener">架构设计</a>
+          </div>
+          <div class="foot-col">
+            <h4>开发者</h4>
+            <a href="https://github.com/shaoyj/querynest/blob/main/AGENTS.md" rel="noopener">AI 工程指南</a>
+            <a href="https://github.com/shaoyj/querynest/blob/main/llms.txt" rel="noopener">llms.txt</a>
+            <a href="https://github.com/shaoyj/querynest/issues" rel="noopener">问题反馈</a>
+          </div>
+        </div>
+      </div>
+      <div class="foot-bottom">
+        <span>© 2026 QueryNest Contributors · MIT License</span>
+        <span>MySQL · MariaDB · Redis · 本地优先 · 单文件运行</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var items = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('in');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { rootMargin: '0px 0px -40px 0px', threshold: 0.05 });
+        items.forEach(function (el) { io.observe(el); });
+      } else {
+        items.forEach(function (el) { el.classList.add('in'); });
+      }
+
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var el = document.querySelector(btn.getAttribute('data-copy'));
+          if (!el) return;
+          var text = Array.prototype.map.call(el.querySelectorAll('div'), function (line) {
+            return line.textContent.replace(/^\$\s?/, '$ ').trim();
+          }).filter(Boolean).join('\n');
+          var done = function () {
+            btn.textContent = '已复制';
+            setTimeout(function () { btn.textContent = '复制'; }, 1600);
+          };
+          var fallback = function () {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { if (document.execCommand('copy')) done(); } catch (e) {}
+            ta.remove();
+          };
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+          } else {
+            fallback();
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

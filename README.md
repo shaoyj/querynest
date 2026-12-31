@@ -14,6 +14,8 @@
   <img alt="Single binary" src="https://img.shields.io/badge/single%20binary-go%3Aembed-2f6feb.svg" />
 </p>
 
+官网：<https://shaoyj.github.io/querynest/> ｜ 下载：<https://github.com/shaoyj/querynest/releases>
+
 轻量级、本地运行的开源数据库管理工具（MySQL / MariaDB / Redis）。单个可执行文件同时内置 Go 本地服务与 Vue 3 Web 界面，启动后自动打开浏览器，**无需安装 Node/Go、无需远程服务器或云端账号**，数据与配置全部保存在本机。
 
 QueryNest（querynest）是一款开源、本地优先的数据库管理工具 / 数据库客户端：可作为 MySQL 客户端、MariaDB 图形化工具与 Redis 可视化工具使用，内置 SQL 工作台、常用 SQL 语句模板、表结构与数据编辑、Redis 命令控制台与键空间浏览，适合寻找**单文件、免安装、本地运行的 Web 数据库管理工具**的开发者。

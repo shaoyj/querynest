@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://shaoyj.github.io/querynest/sitemap.xml

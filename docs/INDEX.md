@@ -10,7 +10,8 @@
 | [usage.md](usage.md) | 基本使用教程：数据源与分组、表数据、结构修改、SQL 工作台、常用语句模板、Redis 数据源、SQL 收藏分组、常见问题 |
 | [security-performance.md](security-performance.md) | 测试环境、自动化测试范围、性能实测数据、安全验证清单、未覆盖的验证项 |
 | [third-party-licenses.md](third-party-licenses.md) | 第三方依赖版本与许可证清单 |
-| [seo.md](seo.md) | SEO 元信息（meta / JSON-LD / robots / manifest）、社交封面与 GitHub 仓库 About / Topics 配置 |
+| [seo.md](seo.md) | SEO 元信息（meta / JSON-LD / robots / manifest）、社交封面、GitHub Pages 静态官网与仓库 About / Topics 配置 |
+| [index.html](index.html) | GitHub Pages 官网首页（纯静态单页，入口 `/docs`）；配套 `.nojekyll`、`robots.txt`、`sitemap.xml` |
 | [assets/logo.svg](assets/logo.svg) | QueryNest 品牌 Logo（图标、字标与 PNG 见同目录） |
 | [../LICENSE](../LICENSE) | MIT 许可证 |
 | [../scripts/build.sh](../scripts/build.sh) | 一键构建（前端 + 跨平台 Go 可执行文件） |

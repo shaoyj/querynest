@@ -41,14 +41,26 @@
 - **README 顶部**：保持 Logo、徽章与首段关键词完整（已配置）。
 - 仓库不要勾选「Private」，否则无法被搜索引擎收录；如启用 **Discussions** 可增加可索引的问答长尾页。
 
-## 3. 若后续托管落地页 / GitHub Pages
+## 3. GitHub Pages 静态官网
 
-当前应用是本地工具（前端需要 Go 后端提供令牌与 API），不直接托管到 Pages。如未来增加静态落地页（或仅发布文档）：
+QueryNest 本身是本地工具（前端需要 Go 后端注入令牌并提供 API），**不能把应用直接托管到 Pages**；Pages 上部署的是面向搜索引擎与用户的静态产品官网。
 
-1. 将站点部署到 GitHub Pages / 自定义域名；
-2. 将 `frontend/index.html` 中的 `canonical`、`og:url`、`og:image` 改为最终域名（绝对地址）；
-3. 新增 `sitemap.xml`（列出首页、文档页）并在 `robots.txt` 增加 `Sitemap: https://<域名>/sitemap.xml`；
-4. 在 Google Search Console / Bing Webmaster Tools 提交站点与 sitemap。
+- 站点目录：`docs/`（入口 `docs/index.html`，纯静态 HTML/CSS/JS，无外部依赖，相对路径引用 `docs/assets/`）。
+- 在线地址：<https://shaoyj.github.io/querynest/>
+- 配套文件：`docs/.nojekyll`（关闭 Jekyll 处理）、`docs/robots.txt`、`docs/sitemap.xml`。
+
+GitHub 仓库设置（Settings → Pages）：
+
+1. **Source** 选择 `Deploy from a branch`；
+2. **Branch** 选择 `main`，目录选择 **`/docs`**（不要选 `/(root)`：仓库根目录没有静态首页）；
+3. 点击 **Save**，等待 1–2 分钟，页面顶部会显示 `Your site is live at https://shaoyj.github.io/querynest/`；
+4. 回到仓库首页 About 齿轮，把 **Website** 填为 `https://shaoyj.github.io/querynest/`。
+
+后续优化（可选）：
+
+- 自定义域名：在 Pages 的 Custom domain 填写并在 DNS 添加 CNAME；同时把 `docs/index.html` 的 `canonical`、`og:url`、`og:image`、JSON-LD 以及 `docs/sitemap.xml`、`docs/robots.txt` 中的域名全局替换为新域名；
+- 在 Google Search Console / Bing Webmaster Tools 提交站点与 `https://shaoyj.github.io/querynest/sitemap.xml`；
+- 官网首页改动后直接提交推送 `docs/` 即可，无需重新构建二进制。
 
 ## 4. 关键词策略
 
