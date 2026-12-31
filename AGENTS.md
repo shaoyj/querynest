@@ -10,7 +10,7 @@
 
 - 仓库名 / 品牌名：`QueryNest`（小写标识 `querynest`；环境变量 `QUERYNEST_TOKEN`；可执行文件 `querynest-<os>-<arch>`）
 - 许可证：MIT
-- 版本号：`0.1.0`（`backend/main.go` 的 `version`、`frontend/package.json`、`scripts/build.sh` 默认 `VERSION`）；**未经用户明确要求不要改版本号**
+- 版本号：`0.1.1`（`backend/main.go` 的 `version`、`frontend/package.json`、`scripts/build.sh` 默认 `VERSION`）；**未经用户明确要求不要改版本号**
 
 ## 2. 快速命令
 

@@ -7,7 +7,7 @@
 双击或终端运行可执行文件，终端会打印本地地址并自动打开浏览器（只有本机可访问）：
 
 ```
-QueryNest v0.1.0 已启动
+QueryNest v0.1.1 已启动
 本地地址: http://127.0.0.1:54321/
 配置目录: /Users/you/Library/Application Support/querynest（本地 SQLite：querynest.db）
 密码存储: 系统凭据库

@@ -30,7 +30,7 @@ import (
 )
 
 // version 可通过 -ldflags "-X main.version=x.y.z" 注入。
-var version = "0.1.0"
+var version = "0.1.1"
 
 const (
 	defaultPort    = 54321

@@ -11,7 +11,7 @@ on:
       version:
         description: '发布版本号（如 0.1.0，与写入程序的版本一致）'
         required: true
-        default: '0.1.0'
+        default: '0.1.1'
 
 permissions:
   contents: write
