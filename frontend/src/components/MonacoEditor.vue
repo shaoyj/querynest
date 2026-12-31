@@ -1,3 +1,47 @@
+<script lang="ts">
+type SuggestTable = { name: string; type?: string }
+type SuggestCtx = { tables: () => SuggestTable[] }
+// 每个编辑器 model 对应自己的表上下文，避免多标签页共享补全来源或重复注册 provider
+const modelSuggestCtx = new WeakMap<object, SuggestCtx>()
+let completionProviderReady = false
+
+// 模糊匹配：输入字符按顺序出现在表名中即可；分数越小越靠前
+function fuzzyScore(q: string, name: string): number {
+  let qi = 0
+  let first = -1
+  let last = -1
+  for (let i = 0; i < name.length && qi < q.length; i++) {
+    if (name[i] === q[qi]) {
+      if (first < 0) first = i
+      last = i
+      qi++
+    }
+  }
+  if (qi < q.length) return -1
+  return first * 1000 + (last - first) * 10 + name.length
+}
+
+// 表名联想：左匹配优先，其次模糊匹配，合并后取前 10 条
+function matchTableNames(tables: SuggestTable[], input: string): SuggestTable[] {
+  const q = input.trim().toLowerCase()
+  if (!q) return []
+  const prefix: SuggestTable[] = []
+  const fuzzy: { t: SuggestTable; score: number }[] = []
+  for (const t of tables) {
+    const name = t.name.toLowerCase()
+    if (name.startsWith(q)) {
+      prefix.push(t)
+      continue
+    }
+    const score = fuzzyScore(q, name)
+    if (score >= 0) fuzzy.push({ t, score })
+  }
+  prefix.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+  fuzzy.sort((a, b) => a.score - b.score || a.t.name.localeCompare(b.t.name))
+  return [...prefix, ...fuzzy.map((x) => x.t)].slice(0, 10)
+}
+</script>
+
 <template>
   <div class="monaco-wrap">
     <div ref="el" class="monaco-host"></div>
@@ -12,7 +56,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 
-const props = defineProps<{ modelValue: string; theme: 'light' | 'dark' }>()
+const props = defineProps<{ modelValue: string; theme: 'light' | 'dark'; tables?: SuggestTable[] }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void
   (e: 'run'): void
@@ -27,7 +71,6 @@ const ready = ref(false)
 let monaco: Monaco | null = null
 let editor: Editor | null = null
 let disposed = false
-let providerRegistered = false
 
 const KEYWORDS = [
   'SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'UPDATE', 'DELETE FROM', 'CREATE TABLE', 'ALTER TABLE', 'DROP TABLE',
@@ -97,10 +140,10 @@ function registerThemes(m: Monaco) {
 }
 
 function registerCompletions(m: Monaco) {
-  if (providerRegistered) return
-  providerRegistered = true
+  if (completionProviderReady) return
+  completionProviderReady = true
   m.languages.registerCompletionItemProvider('sql', {
-    triggerCharacters: [' ', '.'],
+    triggerCharacters: ['.', '`'],
     provideCompletionItems(model, position) {
       const word = model.getWordUntilPosition(position)
       const range = {
@@ -109,12 +152,25 @@ function registerCompletions(m: Monaco) {
         startColumn: word.startColumn,
         endColumn: word.endColumn,
       }
-      const suggestions = KEYWORDS.map((kw) => ({
+      const suggestions: import('monaco-editor').languages.CompletionItem[] = KEYWORDS.map((kw) => ({
         label: kw,
         kind: /\(/.test(kw) ? m.languages.CompletionItemKind.Function : m.languages.CompletionItemKind.Keyword,
         insertText: kw,
         range,
       }))
+      const ctx = modelSuggestCtx.get(model)
+      if (ctx) {
+        matchTableNames(ctx.tables(), word.word).forEach((t, i) => {
+          suggestions.push({
+            label: t.name,
+            kind: m.languages.CompletionItemKind.Struct,
+            insertText: t.name,
+            detail: t.type === 'VIEW' ? '视图' : '表',
+            sortText: `0${String(i).padStart(2, '0')}${t.name}`,
+            range,
+          })
+        })
+      }
       return { suggestions }
     },
   })
@@ -151,8 +207,13 @@ onMounted(async () => {
     overviewRulerLanes: 0,
     hideCursorInOverviewRuler: true,
     fixedOverflowWidgets: true,
+    quickSuggestions: { other: true, comments: false, strings: false },
+    quickSuggestionsDelay: 60,
+    suggestOnTriggerCharacters: true,
     suggest: { showKeywords: true, showSnippets: false },
   })
+  const model = editor.getModel()
+  if (model) modelSuggestCtx.set(model, { tables: () => props.tables || [] })
   editor.onDidChangeModelContent(() => {
     if (!editor) return
     const v = editor.getValue()

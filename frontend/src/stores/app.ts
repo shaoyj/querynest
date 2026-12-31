@@ -11,6 +11,7 @@ export interface ConnStatus {
 
 let sqlSeq = 0
 let tabSeq = 0
+let sqlTablesSeq = 0
 
 export const state = reactive({
   ready: false,
@@ -32,6 +33,8 @@ export const state = reactive({
   sidebarCollapsed: false,
   tableRev: {} as Record<string, number>,
   redisRev: 0,
+  // SQL 编辑器表名联想的单槽缓存：只保留当前选中库的表，切换库时刷新
+  sqlTables: { key: '', loading: false, tables: [] as Table[] },
   quickSql: { visible: false, seq: 0, template: '', db: '' },
   sqlInject: { tabKey: '', sql: '', seq: 0 },
   connDialog: { visible: false, editing: null as Connection | null },
@@ -293,6 +296,24 @@ export async function refreshObjects(db: string, connId = state.activeConnId) {
     state.objectsError[key] = errorMessage(e)
   } finally {
     state.objectsLoading[key] = false
+  }
+}
+
+export async function loadSqlTables(connId: string, db: string) {
+  const key = objKey(connId, db)
+  if (state.sqlTables.key === key && state.sqlTables.loading) return
+  const seq = ++sqlTablesSeq
+  state.sqlTables.key = key
+  state.sqlTables.loading = true
+  state.sqlTables.tables = []
+  try {
+    const res = await api.listObjects(connId, db)
+    if (seq !== sqlTablesSeq) return
+    state.sqlTables.tables = res.tables
+  } catch {
+    if (seq === sqlTablesSeq) state.sqlTables.tables = []
+  } finally {
+    if (seq === sqlTablesSeq) state.sqlTables.loading = false
   }
 }
 

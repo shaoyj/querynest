@@ -42,7 +42,7 @@
     </div>
 
     <div class="editor-wrap" :style="{ height: editorHeight + 'px' }">
-      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" @run="run(false)" @run-selection="run(true)" />
+      <MonacoEditor ref="editorRef" v-model="sql" :theme="store.state.theme" :tables="completionTables" @run="run(false)" @run-selection="run(true)" />
     </div>
     <div class="splitter" title="拖动调整编辑区高度" @mousedown.prevent="startResize"></div>
 
@@ -307,6 +307,26 @@ const dbSel = computed({
     if (store.state.activeConnId === connId.value) store.setActiveDb(v)
   },
 })
+
+// 当前选中库下的表：只缓存当前库，切换库时强制刷新后替换
+const completionTables = computed(() => {
+  const db = dbSel.value
+  if (!db) return []
+  const cache = store.state.sqlTables
+  return cache.key === store.objKey(connId.value, db) ? cache.tables : []
+})
+
+watch(
+  [connId, dbSel],
+  ([cid, db]) => {
+    if (!cid || !db || store.connEngine(cid) === 'redis') return
+    const cache = store.state.sqlTables
+    // 当前缓存已是本库时直接复用（如再开一个查询标签）；切换数据库时 key 不同，强制刷新
+    if (cache.key === store.objKey(cid, db) && cache.tables.length) return
+    void store.loadSqlTables(cid, db)
+  },
+  { immediate: true },
+)
 
 const activeResult = computed<ExecResult | null>(() => {
   if (!results.value.length) return null
